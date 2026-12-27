@@ -35,6 +35,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.core.graphics.drawable.toBitmap
@@ -98,7 +99,8 @@ fun VisualFileManagerApp() {
     var showStoragePermDialog by remember { mutableStateOf(false) }
     var selectedEntry by remember { mutableStateOf<FileEntry?>(null) }
 
-    // Text Editor state
+    // Text Editor state (dedicated isEditorOpen fixes Untitled not opening)
+    var isEditorOpen by remember { mutableStateOf(false) }
     var editorFile by remember { mutableStateOf<File?>(null) }
     var editorValue by remember { mutableStateOf(TextFieldValue("")) }
     var editorOriginalText by remember { mutableStateOf("") }
@@ -106,10 +108,18 @@ fun VisualFileManagerApp() {
     var redoStack by remember { mutableStateOf(listOf<String>()) }
     var editorWordWrap by remember { mutableStateOf(true) }
     var editorReadOnly by remember { mutableStateOf(false) }
+    var editorShowLineNumbers by remember { mutableStateOf(true) }
+    var editorFontSize by remember { mutableIntStateOf(15) }
     var showEditorSearch by remember { mutableStateOf(false) }
     var editorSearchQuery by remember { mutableStateOf("") }
     var showJumpLineDialog by remember { mutableStateOf(false) }
     var jumpLineInput by remember { mutableStateOf("1") }
+    var showSaveAsDialog by remember { mutableStateOf(false) }
+    var saveAsNameInput by remember { mutableStateOf("untitled.txt") }
+    var showEditorStatsDialog by remember { mutableStateOf(false) }
+    var showEditorPrefsDialog by remember { mutableStateOf(false) }
+    var editorDoubleConfirmExit by remember { mutableStateOf(false) }
+    var editorLineActionSheet by remember { mutableStateOf(false) }
 
     // Extract APK state
     var showExtractApkDialog by remember { mutableStateOf(false) }
@@ -160,7 +170,16 @@ fun VisualFileManagerApp() {
         editorReadOnly = false
         showEditorSearch = false
         editorSearchQuery = ""
+        editorLineActionSheet = false
+        isEditorOpen = true
         recordActivity("Editor", "Opened ${file?.name ?: "untitled"}")
+    }
+
+    fun closeEditor() {
+        isEditorOpen = false
+        editorFile = null
+        showEditorSearch = false
+        editorLineActionSheet = false
     }
 
     LaunchedEffect(Unit) {
@@ -222,18 +241,17 @@ fun VisualFileManagerApp() {
 
     BackHandler(enabled = true) {
         when {
+            editorPrefsDialogOrFalse(showEditorPrefsDialog) -> showEditorPrefsDialog = false
+            showEditorStatsDialog -> showEditorStatsDialog = false
+            showSaveAsDialog -> showSaveAsDialog = false
             showJumpLineDialog -> showJumpLineDialog = false
+            isEditorOpen -> closeEditor()
             showSmaliDialog -> showSmaliDialog = false
             showActivityRecordDialog -> showActivityRecordDialog = false
             showTerminalTipDialog -> showTerminalTipDialog = false
             showTerminalDialog -> showTerminalDialog = false
             showExtractApkDialog -> showExtractApkDialog = false
             selectedEntry != null -> selectedEntry = null
-            editorFile != null || editorValue.text.isNotEmpty() && showEditorSearch -> {
-                editorFile = null
-                editorValue = TextFieldValue("")
-            }
-            editorFile != null -> editorFile = null
             apkReport != null -> apkReport = null
             hashResult != null -> hashResult = null
             renameTarget != null -> renameTarget = null
@@ -304,7 +322,6 @@ fun VisualFileManagerApp() {
                             }
                         },
                         actions = {
-                            // Water-drop circular reveal theme toggle (Moon / Sun)
                             IconButton(
                                 modifier = Modifier.onGloballyPositioned { coords ->
                                     val pos = coords.positionInRoot()
@@ -550,7 +567,6 @@ fun VisualFileManagerApp() {
                 }
             }
 
-            // Water-drop reveal overlay
             WaterDropThemeOverlay(
                 triggerKey = waterDropKey,
                 origin = themeOrigin,
@@ -682,7 +698,7 @@ fun VisualFileManagerApp() {
         }
     }
 
-    // 1. Extract APK Dialog (USER APP / SYSTEM APP + Search + Sort + Select All + Preferences)
+    // Extract APK Dialog
     if (showExtractApkDialog) {
         ExtractApkDialog(
             initialExportPath = settings.apkExportPath,
@@ -700,15 +716,43 @@ fun VisualFileManagerApp() {
         )
     }
 
-    // 2. Full Text Editor Dialog (Search, Jump to Line, Word Wrap, Read-Only, Undo/Redo, .bak, Symbol Bar)
-    if (editorFile != null || showEditorSearch) {
+    // Full MT-style Text Editor Dialog
+    if (isEditorOpen) {
         val fileName = editorFile?.name ?: "untitled"
-        val lineCount = editorValue.text.count { it == '\n' } + 1
-        val cursorLine = editorValue.text.take(editorValue.selection.start.coerceIn(0, editorValue.text.length)).count { it == '\n' } + 1
+        val lines = remember(editorValue.text) { editorValue.text.split('\n') }
+        val lineCount = lines.size
+        val safeCursor = editorValue.selection.start.coerceIn(0, editorValue.text.length)
+        val cursorLine = editorValue.text.take(safeCursor).count { it == '\n' } + 1
+
         var editorMenuExpanded by remember { mutableStateOf(false) }
+        var fileSubMenuExpanded by remember { mutableStateOf(false) }
+
+        fun mutateEditor(transform: (String) -> String) {
+            if (editorReadOnly) return
+            val updated = transform(editorValue.text)
+            if (updated != editorValue.text) {
+                undoStack = (undoStack + editorValue.text).takeLast(50)
+                redoStack = emptyList()
+                editorValue = TextFieldValue(updated, TextRange(updated.length.coerceAtMost(safeCursor)))
+            }
+        }
+
+        fun currentLineRange(): IntRange {
+            val text = editorValue.text
+            val start = text.lastIndexOf('\n', (safeCursor - 1).coerceAtLeast(0)).let { if (it < 0) 0 else it + 1 }
+            val end = text.indexOf('\n', safeCursor).let { if (it < 0) text.length else it }
+            return start..end
+        }
 
         Dialog(
-            onDismissRequest = { editorFile = null; showEditorSearch = false },
+            onDismissRequest = {
+                if (editorDoubleConfirmExit && editorValue.text != editorOriginalText) {
+                    Toast.makeText(context, "Unsaved changes — press Close again", Toast.LENGTH_SHORT).show()
+                    editorDoubleConfirmExit = false
+                } else {
+                    closeEditor()
+                }
+            },
             properties = DialogProperties(usePlatformDefaultWidth = false)
         ) {
             Surface(modifier = Modifier.fillMaxSize()) {
@@ -721,8 +765,8 @@ fun VisualFileManagerApp() {
                             }
                         },
                         navigationIcon = {
-                            IconButton(onClick = { editorFile = null; showEditorSearch = false }) {
-                                Icon(Icons.Default.ArrowBack, contentDescription = "Close")
+                            IconButton(onClick = { closeEditor() }) {
+                                Icon(Icons.Default.Close, contentDescription = "Close Editor")
                             }
                         },
                         actions = {
@@ -754,16 +798,50 @@ fun VisualFileManagerApp() {
                                     editorOriginalText = editorValue.text
                                     statusMessage = if (ok) "Saved ${target.name}" else "Save failed"
                                     recordActivity("Editor", "Saved ${target.name}")
-                                    StorageScanner.invalidateCache()
-                                    refreshTrigger++
+                                    StorageScanner.invalidateCache(); refreshTrigger++
                                 }
                             ) { Icon(Icons.Default.Save, contentDescription = "Save") }
+
+                            IconButton(onClick = { editorLineActionSheet = true }) {
+                                Icon(Icons.Default.Edit, contentDescription = "Line Tools")
+                            }
 
                             Box {
                                 IconButton(onClick = { editorMenuExpanded = true }) {
                                     Icon(Icons.Default.MoreVert, contentDescription = "Editor Menu")
                                 }
-                                DropdownMenu(expanded = editorMenuExpanded, onDismissRequest = { editorMenuExpanded = false }) {
+                                DropdownMenu(
+                                    expanded = editorMenuExpanded,
+                                    onDismissRequest = { editorMenuExpanded = false; fileSubMenuExpanded = false }
+                                ) {
+                                    DropdownMenuItem(
+                                        text = { Text("File ▸") },
+                                        onClick = { fileSubMenuExpanded = !fileSubMenuExpanded }
+                                    )
+                                    if (fileSubMenuExpanded) {
+                                        DropdownMenuItem(
+                                            text = { Text("  Save as") },
+                                            onClick = {
+                                                saveAsNameInput = editorFile?.name ?: "untitled.txt"
+                                                showSaveAsDialog = true
+                                                editorMenuExpanded = false; fileSubMenuExpanded = false
+                                            }
+                                        )
+                                        DropdownMenuItem(
+                                            text = { Text("  Reload file") },
+                                            onClick = {
+                                                editorFile?.let { openFileInEditor(it) }
+                                                editorMenuExpanded = false; fileSubMenuExpanded = false
+                                            }
+                                        )
+                                        DropdownMenuItem(
+                                            text = { Text("  Statistics") },
+                                            onClick = {
+                                                showEditorStatsDialog = true
+                                                editorMenuExpanded = false; fileSubMenuExpanded = false
+                                            }
+                                        )
+                                    }
                                     DropdownMenuItem(
                                         text = { Text("Search") },
                                         onClick = { showEditorSearch = !showEditorSearch; editorMenuExpanded = false }
@@ -781,11 +859,12 @@ fun VisualFileManagerApp() {
                                         onClick = { editorReadOnly = !editorReadOnly; editorMenuExpanded = false }
                                     )
                                     DropdownMenuItem(
-                                        text = { Text("Backup .bak on save (${if (settings.createBackupOnSave) "ON" else "OFF"})") },
-                                        onClick = {
-                                            settings = settings.copy(createBackupOnSave = !settings.createBackupOnSave)
-                                            editorMenuExpanded = false
-                                        }
+                                        text = { Text("Preferences") },
+                                        onClick = { showEditorPrefsDialog = true; editorMenuExpanded = false }
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text("Close file") },
+                                        onClick = { editorMenuExpanded = false; closeEditor() }
                                     )
                                 }
                             }
@@ -816,7 +895,7 @@ fun VisualFileManagerApp() {
                             TextButton(onClick = {
                                 val q = editorSearchQuery
                                 if (q.isNotEmpty()) {
-                                    val start = (editorValue.selection.end).coerceIn(0, editorValue.text.length)
+                                    val start = editorValue.selection.end.coerceIn(0, editorValue.text.length)
                                     val idx = editorValue.text.indexOf(q, startIndex = start, ignoreCase = true).let {
                                         if (it >= 0) it else editorValue.text.indexOf(q, ignoreCase = true)
                                     }
@@ -828,20 +907,40 @@ fun VisualFileManagerApp() {
                         }
                     }
 
-                    OutlinedTextField(
-                        value = editorValue,
-                        readOnly = editorReadOnly,
-                        onValueChange = { newVal ->
-                            if (newVal.text != editorValue.text) {
-                                undoStack = (undoStack + editorValue.text).takeLast(50)
-                                redoStack = emptyList()
+                    Row(modifier = Modifier.fillMaxWidth().weight(1f).padding(horizontal = 8.dp)) {
+                        if (editorShowLineNumbers) {
+                            LazyColumn(
+                                modifier = Modifier.width(42.dp).fillMaxHeight().padding(top = 14.dp),
+                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                items(lineCount) { idx ->
+                                    Text(
+                                        text = "${idx + 1}",
+                                        style = MaterialTheme.typography.labelSmall.copy(fontSize = (editorFontSize - 3).sp),
+                                        fontFamily = FontFamily.Monospace,
+                                        color = if (idx + 1 == cursorLine) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
                             }
-                            editorValue = newVal
-                        },
-                        singleLine = !editorWordWrap,
-                        textStyle = LocalTextStyle.current.copy(fontFamily = FontFamily.Monospace),
-                        modifier = Modifier.fillMaxWidth().weight(1f).padding(horizontal = 8.dp)
-                    )
+                        }
+                        OutlinedTextField(
+                            value = editorValue,
+                            readOnly = editorReadOnly,
+                            onValueChange = { newVal ->
+                                if (newVal.text != editorValue.text) {
+                                    undoStack = (undoStack + editorValue.text).takeLast(50)
+                                    redoStack = emptyList()
+                                }
+                                editorValue = newVal
+                            },
+                            singleLine = !editorWordWrap,
+                            textStyle = LocalTextStyle.current.copy(
+                                fontFamily = FontFamily.Monospace,
+                                fontSize = editorFontSize.sp
+                            ),
+                            modifier = Modifier.weight(1f).fillMaxHeight()
+                        )
+                    }
 
                     // Bottom quick-symbol bar
                     val symbols = listOf("→", "/", "+", "-", "*", "=", "<", ">", "{", "}", ";", "\"")
@@ -873,6 +972,128 @@ fun VisualFileManagerApp() {
                 }
             }
         }
+
+        if (editorLineActionSheet) {
+            ModalBottomSheet(onDismissRequest = { editorLineActionSheet = false }) {
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text("Line & Text Tools", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                    MenuActionRow("Duplicate line") {
+                        val range = currentLineRange()
+                        val line = editorValue.text.substring(range)
+                        mutateEditor { it.replaceRange(range.last + 1, range.last + 1, "\n$line") }
+                        editorLineActionSheet = false
+                    }
+                    MenuActionRow("Delete line") {
+                        val range = currentLineRange()
+                        mutateEditor { text ->
+                            val start = if (range.first > 0) range.first - 1 else 0
+                            val end = (range.last + 1).coerceAtMost(text.length)
+                            text.removeRange(start, end)
+                        }
+                        editorLineActionSheet = false
+                    }
+                    MenuActionRow("Empty line") {
+                        val range = currentLineRange()
+                        mutateEditor { it.replaceRange(range, "") }
+                        editorLineActionSheet = false
+                    }
+                    MenuActionRow("Convert to UPPERCASE") {
+                        mutateEditor { it.uppercase(Locale.getDefault()) }
+                        editorLineActionSheet = false
+                    }
+                    MenuActionRow("Convert to lowercase") {
+                        mutateEditor { it.lowercase(Locale.getDefault()) }
+                        editorLineActionSheet = false
+                    }
+                    MenuActionRow("Increase Indent (+4 spaces)") {
+                        val range = currentLineRange()
+                        mutateEditor { it.replaceRange(range.first, range.first, "    ") }
+                        editorLineActionSheet = false
+                    }
+                    MenuActionRow("Decrease Indent (-4 spaces)") {
+                        val range = currentLineRange()
+                        mutateEditor { text ->
+                            val line = text.substring(range)
+                            val trimmed = line.removePrefix("    ").removePrefix("\t")
+                            text.replaceRange(range, trimmed)
+                        }
+                        editorLineActionSheet = false
+                    }
+                }
+            }
+        }
+    }
+
+    if (showSaveAsDialog) {
+        AlertDialog(
+            onDismissRequest = { showSaveAsDialog = false },
+            title = { Text("Save as") },
+            text = {
+                OutlinedTextField(
+                    value = saveAsNameInput,
+                    onValueChange = { saveAsNameInput = it },
+                    singleLine = true
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    val clean = saveAsNameInput.ifBlank { "untitled.txt" }
+                    val target = File(currentDir(), clean)
+                    val ok = FileOps.writeTextSafe(target, editorValue.text, settings.createBackupOnSave)
+                    editorFile = target
+                    editorOriginalText = editorValue.text
+                    statusMessage = if (ok) "Saved as ${target.name}" else "Save as failed"
+                    StorageScanner.invalidateCache(); refreshTrigger++
+                    showSaveAsDialog = false
+                }) { Text("Save") }
+            },
+            dismissButton = { TextButton(onClick = { showSaveAsDialog = false }) { Text("Cancel") } }
+        )
+    }
+
+    if (showEditorStatsDialog) {
+        val text = editorValue.text
+        val linesCount = text.split('\n').size
+        AlertDialog(
+            onDismissRequest = { showEditorStatsDialog = false },
+            title = { Text("Statistics") },
+            text = {
+                Text(
+                    "Characters: ${text.length}\nLines: $linesCount\nWords: ${text.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }.size}",
+                    fontFamily = FontFamily.Monospace
+                )
+            },
+            confirmButton = { TextButton(onClick = { showEditorStatsDialog = false }) { Text("OK") } }
+        )
+    }
+
+    if (showEditorPrefsDialog) {
+        AlertDialog(
+            onDismissRequest = { showEditorPrefsDialog = false },
+            title = { Text("Editor Preferences") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("Show line numbers", modifier = Modifier.weight(1f))
+                        Switch(checked = editorShowLineNumbers, onCheckedChange = { editorShowLineNumbers = it })
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("Word wrap", modifier = Modifier.weight(1f))
+                        Switch(checked = editorWordWrap, onCheckedChange = { editorWordWrap = it })
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("Double confirm before exit", modifier = Modifier.weight(1f))
+                        Switch(checked = editorDoubleConfirmExit, onCheckedChange = { editorDoubleConfirmExit = it })
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("Font size: ${editorFontSize}sp", modifier = Modifier.weight(1f))
+                        TextButton(onClick = { editorFontSize = (editorFontSize - 1).coerceIn(11, 24) }) { Text("-") }
+                        TextButton(onClick = { editorFontSize = (editorFontSize + 1).coerceIn(11, 24) }) { Text("+") }
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { showEditorPrefsDialog = false }) { Text("Done") } }
+        )
     }
 
     if (showJumpLineDialog) {
@@ -900,7 +1121,7 @@ fun VisualFileManagerApp() {
         )
     }
 
-    // 3. Terminal Simulator Tip Dialog + Full Shell Dialog
+    // Terminal Simulator Tip Dialog + Full Shell Dialog
     if (showTerminalTipDialog) {
         AlertDialog(
             onDismissRequest = { showTerminalTipDialog = false; showTerminalDialog = true },
@@ -932,7 +1153,7 @@ fun VisualFileManagerApp() {
         )
     }
 
-    // 4. Activity Record Dialog (MORE / CLOSE / START SERVICE + In-App Log)
+    // Activity Record Dialog
     if (showActivityRecordDialog) {
         var showMoreInfo by remember { mutableStateOf(false) }
         AlertDialog(
@@ -978,7 +1199,7 @@ fun VisualFileManagerApp() {
         )
     }
 
-    // 5. Smali Instructions Dialog
+    // Smali Instructions Dialog
     if (showSmaliDialog) {
         var query by remember { mutableStateOf("") }
         val filtered = remember(query) {
@@ -1109,7 +1330,7 @@ fun VisualFileManagerApp() {
         )
     }
 
-    // 7. Preferences / Settings Dialog
+    // Preferences / Settings Dialog
     if (showSettingsDialog) {
         var exportPathDraft by remember(settings.apkExportPath) { mutableStateOf(settings.apkExportPath) }
         var patternDraft by remember(settings.apkNamePattern) { mutableStateOf(settings.apkNamePattern) }
@@ -1181,6 +1402,8 @@ fun VisualFileManagerApp() {
         )
     }
 }
+
+private fun editorPrefsDialogOrFalse(value: Boolean): Boolean = value
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -1260,7 +1483,7 @@ private fun ExtractApkDialog(
                         }
                     },
                     navigationIcon = {
-                        IconButton(onClick = onDismiss) { Icon(Icons.Default.ArrowBack, contentDescription = "Back") }
+                        IconButton(onClick = onDismiss) { Icon(Icons.Default.Close, contentDescription = "Back") }
                     },
                     actions = {
                         IconButton(onClick = { searchOpen = !searchOpen; if (!searchOpen) query = "" }) {
