@@ -34,19 +34,27 @@ private enum class StorageRoute { MANAGE, DETAILS, FILE_LIST }
 fun StorageHubScreen(
     onStatus: (String) -> Unit
 ) {
+    val cached = remember { StorageAnalyzer.getCachedOverview() }
     var route by remember { mutableStateOf(StorageRoute.MANAGE) }
-    var overview by remember { mutableStateOf<StorageOverview?>(null) }
-    var isScanning by remember { mutableStateOf(true) }
+    var overview by remember { mutableStateOf<StorageOverview?>(cached) }
+    var isScanning by remember { mutableStateOf(cached == null) }
+    var forceRescan by remember { mutableStateOf(false) }
     var progress by remember { mutableStateOf(ScanProgress()) }
     var refreshKey by remember { mutableIntStateOf(0) }
     var drillTitle by remember { mutableStateOf("") }
     var drillFiles by remember { mutableStateOf<List<File>>(emptyList()) }
 
     LaunchedEffect(refreshKey) {
+        if (overview != null && !forceRescan) {
+            isScanning = false
+            return@LaunchedEffect
+        }
         isScanning = true
         progress = ScanProgress(0, "Starting scan...", 0)
+        val shouldForce = forceRescan
+        forceRescan = false
         overview = withContext(Dispatchers.IO) {
-            StorageAnalyzer.analyze { p ->
+            StorageAnalyzer.analyze(forceRescan = shouldForce) { p ->
                 progress = p
             }
         }
@@ -97,7 +105,10 @@ fun StorageHubScreen(
                 drillFiles = files
                 route = StorageRoute.FILE_LIST
             },
-            onRefresh = { refreshKey++ }
+            onRefresh = {
+                forceRescan = true
+                refreshKey++
+            }
         )
         StorageRoute.DETAILS -> StorageDetailsView(
             data = data,
@@ -113,16 +124,23 @@ fun StorageHubScreen(
             files = drillFiles,
             onBack = { route = StorageRoute.MANAGE },
             onMoveToTrash = { file ->
-                val ok = StorageAnalyzer.moveToRecycleBin(file)
+                val trashed = StorageAnalyzer.moveToRecycleBin(file)
+                val ok = trashed != null
+                if (ok) {
+                    StorageAnalyzer.onFileMovedToTrash(file, trashed)
+                    overview = StorageAnalyzer.getCachedOverview()
+                }
                 onStatus(if (ok) "Moved to Recycle bin: ${file.name}" else "Failed: ${file.name}")
                 drillFiles = drillFiles.filterNot { it.absolutePath == file.absolutePath }
-                refreshKey++
             },
             onDeleteForever = { file ->
                 val ok = FileOps.deleteItem(file)
+                if (ok) {
+                    StorageAnalyzer.onFileDeletedForever(file)
+                    overview = StorageAnalyzer.getCachedOverview()
+                }
                 onStatus(if (ok) "Deleted: ${file.name}" else "Delete failed")
                 drillFiles = drillFiles.filterNot { it.absolutePath == file.absolutePath }
-                refreshKey++
             }
         )
     }
