@@ -416,7 +416,7 @@ fun VisualFileManagerApp() {
                 bottomBar = {
                     Column(modifier = Modifier.fillMaxWidth()) {
                         if (currentTab == 0 && multiSelectMode && selectedPaths.isNotEmpty()) {
-                            Surface(tonalElevation = 4.dp, color = MaterialTheme.colorScheme.secondaryContainer) {
+                            Surface(tonalElevation = 4.dp, color = colorScheme.secondaryContainer) {
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
@@ -470,7 +470,7 @@ fun VisualFileManagerApp() {
                                             refreshTrigger++
                                             clearSelection()
                                         }
-                                    ) { Text("Delete", color = MaterialTheme.colorScheme.error) }
+                                    ) { Text("Delete", color = colorScheme.error) }
                                 }
                             }
                         }
@@ -822,7 +822,7 @@ fun VisualFileManagerApp() {
                 val activeStripBg = if (settings.darkTheme) Color(0xFF2B2A14) else Color(0xFFFFF8C5)
                 val editorTextColor = if (settings.darkTheme) Color(0xFFE6EDF3) else Color(0xFF1A1A1A)
 
-                Surface(color = MaterialTheme.colorScheme.background, modifier = Modifier.fillMaxSize()) {
+                Surface(color = colorScheme.background, modifier = Modifier.fillMaxSize()) {
                     Column(modifier = Modifier.fillMaxSize()) {
                         TopAppBar(
                             title = {
@@ -962,7 +962,7 @@ fun VisualFileManagerApp() {
                                     }
                                 }
                             }
-                        }
+                        )
 
                         if (showEditorSearch) {
                             Row(
@@ -1064,7 +1064,7 @@ fun VisualFileManagerApp() {
                                             editorValue = newVal
                                         },
                                         singleLine = !editorWordWrap,
-                                        cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                                        cursorBrush = SolidColor(colorScheme.primary),
                                         textStyle = LocalTextStyle.current.copy(
                                             fontFamily = FontFamily.Monospace,
                                             fontSize = editorFontSize.sp,
@@ -1125,7 +1125,7 @@ fun VisualFileManagerApp() {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .background(MaterialTheme.colorScheme.surfaceVariant)
+                                .background(colorScheme.surfaceVariant)
                                 .horizontalScroll(rememberScrollState())
                                 .padding(horizontal = 6.dp, vertical = 4.dp),
                             horizontalArrangement = Arrangement.spacedBy(4.dp)
@@ -1213,11 +1213,11 @@ fun VisualFileManagerApp() {
                 title = { Text(editorFile?.name ?: "untitled") },
                 text = {
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text("Path", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+                        Text("Path", style = MaterialTheme.typography.labelSmall, color = colorScheme.primary)
                         Text(editorFile?.absolutePath ?: "untitled")
-                        Text("Charset", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+                        Text("Charset", style = MaterialTheme.typography.labelSmall, color = colorScheme.primary)
                         Text(editorCharset)
-                        Text("Linebreak", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+                        Text("Linebreak", style = MaterialTheme.typography.labelSmall, color = colorScheme.primary)
                         Text(editorLinebreak)
                     }
                 },
