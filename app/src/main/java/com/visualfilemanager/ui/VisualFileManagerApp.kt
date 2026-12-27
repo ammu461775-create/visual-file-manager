@@ -27,6 +27,7 @@ import com.visualfilemanager.model.FileEntry
 import com.visualfilemanager.model.ManagerSettings
 import com.visualfilemanager.model.PaneMode
 import com.visualfilemanager.util.FileOps
+import com.visualfilemanager.util.SortMode
 import com.visualfilemanager.util.StorageScanner
 import java.io.File
 
@@ -40,6 +41,8 @@ fun VisualFileManagerApp() {
     var activePane by remember { mutableIntStateOf(0) }
     var refreshTrigger by remember { mutableIntStateOf(0) }
     var searchQuery by remember { mutableStateOf("") }
+    var sortMode by remember { mutableStateOf(SortMode.NAME_ASC) }
+    var showSortMenu by remember { mutableStateOf(false) }
 
     var showMenuSheet by remember { mutableStateOf(false) }
     var showSettingsDialog by remember { mutableStateOf(false) }
@@ -57,12 +60,12 @@ fun VisualFileManagerApp() {
     var statusMessage by remember { mutableStateOf("Ready - All MT tools active") }
     var currentTab by remember { mutableIntStateOf(0) } // 0 = Files, 1 = Storage
 
-    val leftItems = remember(leftPath, settings.showHiddenFiles, refreshTrigger, searchQuery) {
-        StorageScanner.scanDirectory(File(leftPath), settings.showHiddenFiles)
+    val leftItems = remember(leftPath, settings.showHiddenFiles, refreshTrigger, searchQuery, sortMode) {
+        StorageScanner.scanDirectory(File(leftPath), settings.showHiddenFiles, sortMode)
             .filter { searchQuery.isBlank() || it.name.contains(searchQuery, ignoreCase = true) }
     }
-    val rightItems = remember(rightPath, settings.showHiddenFiles, refreshTrigger, searchQuery) {
-        StorageScanner.scanDirectory(File(rightPath), settings.showHiddenFiles)
+    val rightItems = remember(rightPath, settings.showHiddenFiles, refreshTrigger, searchQuery, sortMode) {
+        StorageScanner.scanDirectory(File(rightPath), settings.showHiddenFiles, sortMode)
             .filter { searchQuery.isBlank() || it.name.contains(searchQuery, ignoreCase = true) }
     }
 
@@ -149,7 +152,7 @@ fun VisualFileManagerApp() {
             Column(modifier = Modifier.fillMaxSize().padding(padding)) {
                 Row(
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     FilterChip(
@@ -162,6 +165,26 @@ fun VisualFileManagerApp() {
                         onClick = { settings = settings.copy(paneMode = PaneMode.DUAL) },
                         label = { Text("Dual") }
                     )
+                    Box {
+                        AssistChip(
+                            onClick = { showSortMenu = true },
+                            label = { Text("Sort") }
+                        )
+                        DropdownMenu(
+                            expanded = showSortMenu,
+                            onDismissRequest = { showSortMenu = false }
+                        ) {
+                            SortMode.entries.forEach { mode ->
+                                DropdownMenuItem(
+                                    text = { Text(mode.label) },
+                                    onClick = {
+                                        sortMode = mode
+                                        showSortMenu = false
+                                    }
+                                )
+                            }
+                        }
+                    }
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                         AssistChip(
                             onClick = {
@@ -234,12 +257,14 @@ fun VisualFileManagerApp() {
                 MenuActionRow("Copy to other pane (${oppositeDir().name})") {
                     val ok = FileOps.copyItem(file, oppositeDir())
                     statusMessage = if (ok) "Copied ${file.name}" else "Copy failed"
+                    StorageScanner.invalidateCache()
                     refreshTrigger++
                     selectedEntry = null
                 }
                 MenuActionRow("Move to other pane (${oppositeDir().name})") {
                     val ok = FileOps.moveItem(file, oppositeDir())
                     statusMessage = if (ok) "Moved ${file.name}" else "Move failed"
+                    StorageScanner.invalidateCache()
                     refreshTrigger++
                     selectedEntry = null
                 }
@@ -263,6 +288,7 @@ fun VisualFileManagerApp() {
                             val outDir = File(oppositeDir(), file.nameWithoutExtension)
                             val ok = FileOps.extractArchive(file, outDir)
                             statusMessage = if (ok) "Extracted to ${outDir.name}" else "Extract failed"
+                            StorageScanner.invalidateCache()
                             refreshTrigger++
                             selectedEntry = null
                         }
@@ -277,6 +303,7 @@ fun VisualFileManagerApp() {
                 MenuActionRow("Delete") {
                     val ok = FileOps.deleteItem(file)
                     statusMessage = if (ok) "Deleted ${file.name}" else "Delete failed"
+                    StorageScanner.invalidateCache()
                     refreshTrigger++
                     selectedEntry = null
                 }
@@ -304,6 +331,7 @@ fun VisualFileManagerApp() {
                     showBatchRenameDialog = true
                 }
                 MenuActionRow("Refresh Storage View") {
+                    StorageScanner.invalidateCache()
                     refreshTrigger++
                     statusMessage = "Refreshed both panes"
                     showMenuSheet = false
@@ -333,6 +361,7 @@ fun VisualFileManagerApp() {
                 TextButton(onClick = {
                     val ok = FileOps.writeTextSafe(file, editorText)
                     statusMessage = if (ok) "Saved ${file.name}" else "Save failed"
+                    StorageScanner.invalidateCache()
                     refreshTrigger++
                     editorFile = null
                 }) { Text("Save") }
@@ -383,6 +412,7 @@ fun VisualFileManagerApp() {
                 TextButton(onClick = {
                     val ok = FileOps.renameItem(target, renameInput)
                     statusMessage = if (ok) "Renamed to $renameInput" else "Rename failed"
+                    StorageScanner.invalidateCache()
                     refreshTrigger++
                     renameTarget = null
                 }) { Text("Rename") }
@@ -404,6 +434,7 @@ fun VisualFileManagerApp() {
                     val ok = FileOps.createFolder(currentDir(), newFolderName)
                     statusMessage = if (ok) "Created $newFolderName" else "Failed to create folder"
                     newFolderName = ""
+                    StorageScanner.invalidateCache()
                     refreshTrigger++
                     showNewFolderDialog = false
                 }) { Text("Create") }
@@ -424,6 +455,7 @@ fun VisualFileManagerApp() {
                 TextButton(onClick = {
                     val count = FileOps.batchRenamePrefix(currentDir(), batchPrefix)
                     statusMessage = "Renamed $count files"
+                    StorageScanner.invalidateCache()
                     refreshTrigger++
                     showBatchRenameDialog = false
                 }) { Text("Apply") }
