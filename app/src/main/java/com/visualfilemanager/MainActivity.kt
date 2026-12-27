@@ -4,12 +4,27 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import com.visualfilemanager.ui.VisualFileManagerApp
+import com.visualfilemanager.util.StoragePermissionHelper
 
 class MainActivity : ComponentActivity() {
+    private var askedInThisSession = false
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (!StoragePermissionHelper.hasStoragePermission(this) && !askedInThisSession) {
+            askedInThisSession = true
+            StoragePermissionHelper.requestStoragePermission(this)
+        }
         setContent {
             VisualFileManagerApp()
         }
+    }
+
+    override fun onRequestPermissionsResult(
+        requestCode: Int,
+        permissions: Array<String>,
+        grantResults: IntArray
+    ) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
     }
 }
