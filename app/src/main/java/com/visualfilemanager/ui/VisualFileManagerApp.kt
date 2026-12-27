@@ -314,8 +314,11 @@ fun VisualFileManagerApp() {
             primary = Color(0xFF66BB6A),
             secondaryContainer = Color(0xFF1B5E20),
             background = Color(0xFF101316),
+            onBackground = Color(0xFFE6EDF3),
             surface = Color(0xFF161A1E),
+            onSurface = Color(0xFFE6EDF3),
             surfaceVariant = Color(0xFF22282E),
+            onSurfaceVariant = Color(0xFFB8C4CE),
             surfaceContainerLowest = Color(0xFF0C0F12),
             surfaceContainerLow = Color(0xFF14181C),
             surfaceContainer = Color(0xFF1A1F24),
@@ -325,11 +328,12 @@ fun VisualFileManagerApp() {
     } else {
         lightColorScheme(
             primary = Color(0xFF2E7D32),
-            secondaryContainer = Color(0xFFC8E6C9)
+            secondaryContainer = Color(0xFFC8E6C9),
+            surfaceContainerHigh = Color(0xFFF3F6F4)
         )
     }
 
-    val dialogContainer = MaterialTheme.colorScheme.surfaceContainerHigh
+    val dialogContainer = colorScheme.surfaceContainerHigh
     val fullScreenDialogProps = remember {
         DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)
     }
@@ -341,9 +345,11 @@ fun VisualFileManagerApp() {
                     TopAppBar(
                         title = {
                             Text(
-                                if (currentTab == 0) "Visual File Manager" else "Manage Storage",
+                                text = if (currentTab == 0) "VFM" else "Storage",
                                 maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis,
+                                fontWeight = FontWeight.SemiBold
                             )
                         },
                         navigationIcon = {
@@ -534,7 +540,7 @@ fun VisualFileManagerApp() {
                                 ) {
                                     SortMode.entries.forEach { mode ->
                                         DropdownMenuItem(
-                                            text = { Text(mode.label) },
+                                            text = { Text(mode.label, color = colorScheme.onSurface) },
                                             onClick = { sortMode = mode; showSortMenu = false }
                                         )
                                     }
@@ -608,1055 +614,1053 @@ fun VisualFileManagerApp() {
                 onFinished = { waterDropKey = 0 }
             )
         }
-    }
 
-    // Storage Permission Dialog
-    if (showStoragePermDialog && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-        AlertDialog(
-            containerColor = dialogContainer,
-            onDismissRequest = { showStoragePermDialog = false },
-            title = { Text("All Files Access") },
-            text = { Text("This opens Android Settings so you can grant All Files Access permission for this app.") },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        showStoragePermDialog = false
-                        val intent = Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION).apply {
-                            data = Uri.parse("package:${context.packageName}")
+        // Storage Permission Dialog
+        if (showStoragePermDialog && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            AlertDialog(
+                containerColor = dialogContainer,
+                onDismissRequest = { showStoragePermDialog = false },
+                title = { Text("All Files Access") },
+                text = { Text("This opens Android Settings so you can grant All Files Access permission for this app.") },
+                confirmButton = {
+                    TextButton(
+                        onClick = {
+                            showStoragePermDialog = false
+                            val intent = Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION).apply {
+                                data = Uri.parse("package:${context.packageName}")
+                            }
+                            context.startActivity(intent)
                         }
-                        context.startActivity(intent)
-                    }
-                ) { Text("Open Settings") }
-            },
-            dismissButton = { TextButton(onClick = { showStoragePermDialog = false }) { Text("Cancel") } }
-        )
-    }
+                    ) { Text("Open Settings") }
+                },
+                dismissButton = { TextButton(onClick = { showStoragePermDialog = false }) { Text("Cancel") } }
+            )
+        }
 
-    // File Action Sheet
-    selectedEntry?.let { entry ->
-        val file = entry.file
-        val isArchive = file.extension.lowercase() in listOf("apk", "zip", "jar", "obb")
-        val meta = FileOps.fileTypeInfo(file)
-        ModalBottomSheet(
-            containerColor = dialogContainer,
-            onDismissRequest = { selectedEntry = null }
-        ) {
-            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text(entry.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                Text("${meta.label} (${meta.badge}) • ${StorageScanner.formatSize(entry.sizeBytes)} • ${entry.percentOfParent.toInt()}%", style = MaterialTheme.typography.bodySmall)
-                HorizontalDivider()
-                MenuActionRow("Copy to other pane (${oppositeDir().name})") {
-                    val ok = FileOps.copyItem(file, oppositeDir())
-                    statusMessage = if (ok) "Copied ${file.name}" else "Copy failed"
-                    StorageScanner.invalidateCache(); refreshTrigger++; selectedEntry = null
-                }
-                MenuActionRow("Move to other pane (${oppositeDir().name})") {
-                    val ok = FileOps.moveItem(file, oppositeDir())
-                    statusMessage = if (ok) "Moved ${file.name}" else "Move failed"
-                    StorageScanner.invalidateCache(); refreshTrigger++; selectedEntry = null
-                }
-                MenuActionRow("Zip to other pane (${oppositeDir().name})") {
-                    val destZip = File(oppositeDir(), "${file.nameWithoutExtension}.zip")
-                    val ok = FileOps.zipItems(listOf(file), destZip)
-                    statusMessage = if (ok) "Zipped to ${destZip.name}" else "ZIP failed"
-                    StorageScanner.invalidateCache(); refreshTrigger++; selectedEntry = null
-                }
-                MenuActionRow("Rename") {
-                    renameTarget = file; renameInput = file.name; selectedEntry = null
-                }
-                if (file.isFile) {
-                    MenuActionRow("Open in Text / Code Editor") {
-                        openFileInEditor(file)
-                        selectedEntry = null
+        // File Action Sheet
+        selectedEntry?.let { entry ->
+            val file = entry.file
+            val isArchive = file.extension.lowercase() in listOf("apk", "zip", "jar", "obb")
+            val meta = FileOps.fileTypeInfo(file)
+            ModalBottomSheet(
+                containerColor = dialogContainer,
+                onDismissRequest = { selectedEntry = null }
+            ) {
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(entry.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                    Text("${meta.label} (${meta.badge}) • ${StorageScanner.formatSize(entry.sizeBytes)} • ${entry.percentOfParent.toInt()}%", style = MaterialTheme.typography.bodySmall)
+                    HorizontalDivider()
+                    MenuActionRow("Copy to other pane (${oppositeDir().name})") {
+                        val ok = FileOps.copyItem(file, oppositeDir())
+                        statusMessage = if (ok) "Copied ${file.name}" else "Copy failed"
+                        StorageScanner.invalidateCache(); refreshTrigger++; selectedEntry = null
                     }
-                    if (isArchive) {
-                        MenuActionRow("Deep Inspect APK / ZIP") {
-                            apkReport = file to FileOps.inspectApkOrZip(file)
+                    MenuActionRow("Move to other pane (${oppositeDir().name})") {
+                        val ok = FileOps.moveItem(file, oppositeDir())
+                        statusMessage = if (ok) "Moved ${file.name}" else "Move failed"
+                        StorageScanner.invalidateCache(); refreshTrigger++; selectedEntry = null
+                    }
+                    MenuActionRow("Zip to other pane (${oppositeDir().name})") {
+                        val destZip = File(oppositeDir(), "${file.nameWithoutExtension}.zip")
+                        val ok = FileOps.zipItems(listOf(file), destZip)
+                        statusMessage = if (ok) "Zipped to ${destZip.name}" else "ZIP failed"
+                        StorageScanner.invalidateCache(); refreshTrigger++; selectedEntry = null
+                    }
+                    MenuActionRow("Rename") {
+                        renameTarget = file; renameInput = file.name; selectedEntry = null
+                    }
+                    if (file.isFile) {
+                        MenuActionRow("Open in Text / Code Editor") {
+                            openFileInEditor(file)
                             selectedEntry = null
                         }
-                        MenuActionRow("Extract Archive to Other Pane") {
-                            val outDir = File(oppositeDir(), file.nameWithoutExtension)
-                            val ok = FileOps.extractArchive(file, outDir)
-                            statusMessage = if (ok) "Extracted to ${outDir.name}" else "Extract failed"
-                            StorageScanner.invalidateCache(); refreshTrigger++; selectedEntry = null
+                        if (isArchive) {
+                            MenuActionRow("Deep Inspect APK / ZIP") {
+                                apkReport = file to FileOps.inspectApkOrZip(file)
+                                selectedEntry = null
+                            }
+                            MenuActionRow("Extract Archive to Other Pane") {
+                                val outDir = File(oppositeDir(), file.nameWithoutExtension)
+                                val ok = FileOps.extractArchive(file, outDir)
+                                statusMessage = if (ok) "Extracted to ${outDir.name}" else "Extract failed"
+                                StorageScanner.invalidateCache(); refreshTrigger++; selectedEntry = null
+                            }
+                        }
+                        MenuActionRow("Calculate MD5 / SHA-256") {
+                            val md5 = FileOps.computeHash(file, "MD5")
+                            val sha = FileOps.computeHash(file, "SHA-256")
+                            hashResult = file.name to "MD5: $md5\n\nSHA-256: $sha"
+                            selectedEntry = null
                         }
                     }
-                    MenuActionRow("Calculate MD5 / SHA-256") {
-                        val md5 = FileOps.computeHash(file, "MD5")
-                        val sha = FileOps.computeHash(file, "SHA-256")
-                        hashResult = file.name to "MD5: $md5\n\nSHA-256: $sha"
-                        selectedEntry = null
+                    MenuActionRow("Delete") {
+                        val ok = FileOps.deleteItem(file)
+                        statusMessage = if (ok) "Deleted ${file.name}" else "Delete failed"
+                        StorageScanner.invalidateCache(); refreshTrigger++; selectedEntry = null
                     }
                 }
-                MenuActionRow("Delete") {
-                    val ok = FileOps.deleteItem(file)
-                    statusMessage = if (ok) "Deleted ${file.name}" else "Delete failed"
-                    StorageScanner.invalidateCache(); refreshTrigger++; selectedEntry = null
-                }
-            }
-        }
-    }
-
-    // Menu Sheet (MT-style File Tools)
-    if (showMenuSheet) {
-        ModalBottomSheet(
-            containerColor = dialogContainer,
-            onDismissRequest = { showMenuSheet = false }
-        ) {
-            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text("File Tools", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                MenuActionRow("Extract APK (User / System)") {
-                    showMenuSheet = false
-                    showExtractApkDialog = true
-                    recordActivity("Tools", "Opened Extract APK")
-                }
-                MenuActionRow("Text Editor (New / Untitled)") {
-                    showMenuSheet = false
-                    openFileInEditor(null)
-                }
-                MenuActionRow("Terminal Simulator") {
-                    showMenuSheet = false
-                    if (settings.showTerminalTip) showTerminalTipDialog = true else showTerminalDialog = true
-                    recordActivity("Tools", "Opened Terminal Simulator")
-                }
-                MenuActionRow("Activity Record") {
-                    showMenuSheet = false
-                    showActivityRecordDialog = true
-                }
-                MenuActionRow("Smali Instructions") {
-                    showMenuSheet = false
-                    showSmaliDialog = true
-                    recordActivity("Tools", "Opened Smali Instructions")
-                }
-                HorizontalDivider()
-                MenuActionRow("Open Manage Storage") { currentTab = 1; showMenuSheet = false }
-                MenuActionRow("New Folder in Active Pane") { currentTab = 0; showMenuSheet = false; showNewFolderDialog = true }
-                MenuActionRow("Batch Rename Files in Active Pane") { currentTab = 0; showMenuSheet = false; showBatchRenameDialog = true }
-                MenuActionRow("Refresh Storage View") {
-                    StorageScanner.invalidateCache(); refreshTrigger++; statusMessage = "Refreshed both panes"; showMenuSheet = false
-                }
-                MenuActionRow("Preferences / Settings") { showMenuSheet = false; showSettingsDialog = true }
-            }
-        }
-    }
-
-    // Extract APK Dialog
-    if (showExtractApkDialog) {
-        ExtractApkDialog(
-            darkTheme = settings.darkTheme,
-            dialogContainer = dialogContainer,
-            dialogProps = fullScreenDialogProps,
-            initialExportPath = settings.apkExportPath,
-            initialNamePattern = settings.apkNamePattern,
-            onSavePreferences = { newPath, newPattern ->
-                settings = settings.copy(apkExportPath = newPath, apkNamePattern = newPattern)
-            },
-            onStatus = { msg ->
-                statusMessage = msg
-                recordActivity("ExtractAPK", msg)
-                StorageScanner.invalidateCache()
-                refreshTrigger++
-            },
-            onDismiss = { showExtractApkDialog = false }
-        )
-    }
-
-    // Full MT-style Text Editor Dialog
-    if (isEditorOpen) {
-        val fileName = editorFile?.name ?: "untitled"
-        val lines = remember(editorValue.text) { editorValue.text.split('\n') }
-        val lineCount = lines.size
-        val safeCursor = editorValue.selection.start.coerceIn(0, editorValue.text.length)
-        val cursorLine = editorValue.text.take(safeCursor).count { it == '\n' } + 1
-
-        val editorScrollState = rememberScrollState()
-        var showFastScrollbar by remember { mutableStateOf(false) }
-
-        LaunchedEffect(editorScrollState.value, editorScrollState.isScrollInProgress) {
-            if (editorScrollState.isScrollInProgress) {
-                showFastScrollbar = true
-            } else if (showFastScrollbar) {
-                delay(1400L)
-                showFastScrollbar = false
             }
         }
 
-        var editorMenuExpanded by remember { mutableStateOf(false) }
-        var fileSubMenuExpanded by remember { mutableStateOf(false) }
-
-        fun mutateEditor(transform: (String) -> String) {
-            if (editorReadOnly) return
-            val updated = transform(editorValue.text)
-            if (updated != editorValue.text) {
-                undoStack = (undoStack + editorValue.text).takeLast(50)
-                redoStack = emptyList()
-                editorValue = TextFieldValue(updated, TextRange(updated.length.coerceAtMost(safeCursor)))
+        // Menu Sheet (MT-style File Tools)
+        if (showMenuSheet) {
+            ModalBottomSheet(
+                containerColor = dialogContainer,
+                onDismissRequest = { showMenuSheet = false }
+            ) {
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("File Tools", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                    MenuActionRow("Extract APK (User / System)") {
+                        showMenuSheet = false
+                        showExtractApkDialog = true
+                        recordActivity("Tools", "Opened Extract APK")
+                    }
+                    MenuActionRow("Text Editor (New / Untitled)") {
+                        showMenuSheet = false
+                        openFileInEditor(null)
+                    }
+                    MenuActionRow("Terminal Simulator") {
+                        showMenuSheet = false
+                        if (settings.showTerminalTip) showTerminalTipDialog = true else showTerminalDialog = true
+                        recordActivity("Tools", "Opened Terminal Simulator")
+                    }
+                    MenuActionRow("Activity Record") {
+                        showMenuSheet = false
+                        showActivityRecordDialog = true
+                    }
+                    MenuActionRow("Smali Instructions") {
+                        showMenuSheet = false
+                        showSmaliDialog = true
+                        recordActivity("Tools", "Opened Smali Instructions")
+                    }
+                    HorizontalDivider()
+                    MenuActionRow("Open Manage Storage") { currentTab = 1; showMenuSheet = false }
+                    MenuActionRow("New Folder in Active Pane") { currentTab = 0; showMenuSheet = false; showNewFolderDialog = true }
+                    MenuActionRow("Batch Rename Files in Active Pane") { currentTab = 0; showMenuSheet = false; showBatchRenameDialog = true }
+                    MenuActionRow("Refresh Storage View") {
+                        StorageScanner.invalidateCache(); refreshTrigger++; statusMessage = "Refreshed both panes"; showMenuSheet = false
+                    }
+                    MenuActionRow("Preferences / Settings") { showMenuSheet = false; showSettingsDialog = true }
+                }
             }
         }
 
-        fun currentLineRange(): IntRange {
-            val text = editorValue.text
-            val start = text.lastIndexOf('\n', (safeCursor - 1).coerceAtLeast(0)).let { if (it < 0) 0 else it + 1 }
-            val end = text.indexOf('\n', safeCursor).let { if (it < 0) text.length else it }
-            return start..end
+        // Extract APK Dialog
+        if (showExtractApkDialog) {
+            ExtractApkDialog(
+                darkTheme = settings.darkTheme,
+                dialogContainer = dialogContainer,
+                dialogProps = fullScreenDialogProps,
+                initialExportPath = settings.apkExportPath,
+                initialNamePattern = settings.apkNamePattern,
+                onSavePreferences = { newPath, newPattern ->
+                    settings = settings.copy(apkExportPath = newPath, apkNamePattern = newPattern)
+                },
+                onStatus = { msg ->
+                    statusMessage = msg
+                    recordActivity("ExtractAPK", msg)
+                    StorageScanner.invalidateCache()
+                    refreshTrigger++
+                },
+                onDismiss = { showExtractApkDialog = false }
+            )
         }
 
-        Dialog(
-            onDismissRequest = {
-                if (editorDoubleConfirmExit && editorValue.text != editorOriginalText) {
-                    Toast.makeText(context, "Unsaved changes — press Close again", Toast.LENGTH_SHORT).show()
-                    editorDoubleConfirmExit = false
-                } else {
-                    closeEditor()
+        // Full MT-style Text Editor Dialog
+        if (isEditorOpen) {
+            val fileName = editorFile?.name ?: "untitled"
+            val lines = remember(editorValue.text) { editorValue.text.split('\n') }
+            val lineCount = lines.size
+            val safeCursor = editorValue.selection.start.coerceIn(0, editorValue.text.length)
+            val cursorLine = editorValue.text.take(safeCursor).count { it == '\n' } + 1
+
+            val editorScrollState = rememberScrollState()
+            var showFastScrollbar by remember { mutableStateOf(false) }
+
+            LaunchedEffect(editorScrollState.value, editorScrollState.isScrollInProgress) {
+                if (editorScrollState.isScrollInProgress) {
+                    showFastScrollbar = true
+                } else if (showFastScrollbar) {
+                    delay(1400L)
+                    showFastScrollbar = false
                 }
-            },
-            properties = fullScreenDialogProps
-        ) {
-            val editorBg = if (settings.darkTheme) Color(0xFF121518) else Color.White
-            val gutterBg = if (settings.darkTheme) Color(0xFF1B2025) else Color(0xFFECECEC)
-            val activeStripBg = if (settings.darkTheme) Color(0xFF2B2A14) else Color(0xFFFFF8C5)
-            val editorTextColor = if (settings.darkTheme) Color(0xFFE6EDF3) else Color(0xFF1A1A1A)
+            }
 
-            Surface(color = MaterialTheme.colorScheme.background, modifier = Modifier.fillMaxSize()) {
-                Column(modifier = Modifier.fillMaxSize()) {
-                    TopAppBar(
-                        title = {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text(
-                                    text = fileName,
-                                    maxLines = 1,
-                                    softWrap = false,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier
-                                        .weight(1f, fill = false)
-                                        .clickable { showEditorInfoDialog = true }
-                                )
-                                Spacer(Modifier.width(6.dp))
-                                Text(
-                                    text = "$cursorLine:$lineCount $editorCharset",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    maxLines = 1,
-                                    softWrap = false
-                                )
-                            }
-                        },
-                        navigationIcon = {
-                            IconButton(onClick = { closeEditor() }) {
-                                Icon(Icons.Default.Close, contentDescription = "Close Editor")
-                            }
-                        },
-                        actions = {
-                            IconButton(
-                                enabled = undoStack.isNotEmpty() && !editorReadOnly,
-                                onClick = {
-                                    val prev = undoStack.last()
-                                    undoStack = undoStack.dropLast(1)
-                                    redoStack = redoStack + editorValue.text
-                                    editorValue = TextFieldValue(prev, TextRange(prev.length))
-                                }
-                            ) { Icon(Icons.Default.Undo, contentDescription = "Undo") }
+            var editorMenuExpanded by remember { mutableStateOf(false) }
+            var fileSubMenuExpanded by remember { mutableStateOf(false) }
 
-                            IconButton(
-                                enabled = redoStack.isNotEmpty() && !editorReadOnly,
-                                onClick = {
-                                    val next = redoStack.last()
-                                    redoStack = redoStack.dropLast(1)
-                                    undoStack = undoStack + editorValue.text
-                                    editorValue = TextFieldValue(next, TextRange(next.length))
-                                }
-                            ) { Icon(Icons.Default.Redo, contentDescription = "Redo") }
+            fun mutateEditor(transform: (String) -> String) {
+                if (editorReadOnly) return
+                val updated = transform(editorValue.text)
+                if (updated != editorValue.text) {
+                    undoStack = (undoStack + editorValue.text).takeLast(50)
+                    redoStack = emptyList()
+                    editorValue = TextFieldValue(updated, TextRange(updated.length.coerceAtMost(safeCursor)))
+                }
+            }
 
-                            IconButton(
-                                onClick = {
-                                    val target = editorFile ?: File(currentDir(), "untitled_${System.currentTimeMillis()}.txt")
-                                    val ok = FileOps.writeTextSafe(target, editorValue.text, settings.createBackupOnSave)
-                                    editorFile = target
-                                    editorOriginalText = editorValue.text
-                                    statusMessage = if (ok) "Saved ${target.name}" else "Save failed"
-                                    recordActivity("Editor", "Saved ${target.name}")
-                                    StorageScanner.invalidateCache(); refreshTrigger++
-                                }
-                            ) { Icon(Icons.Default.Save, contentDescription = "Save") }
+            fun currentLineRange(): IntRange {
+                val text = editorValue.text
+                val start = text.lastIndexOf('\n', (safeCursor - 1).coerceAtLeast(0)).let { if (it < 0) 0 else it + 1 }
+                val end = text.indexOf('\n', safeCursor).let { if (it < 0) text.length else it }
+                return start..end
+            }
 
-                            IconButton(onClick = { editorLineActionSheet = true }) {
-                                Icon(Icons.Default.Edit, contentDescription = "Line Tools")
-                            }
+            Dialog(
+                onDismissRequest = {
+                    if (editorDoubleConfirmExit && editorValue.text != editorOriginalText) {
+                        Toast.makeText(context, "Unsaved changes — press Close again", Toast.LENGTH_SHORT).show()
+                        editorDoubleConfirmExit = false
+                    } else {
+                        closeEditor()
+                    }
+                },
+                properties = fullScreenDialogProps
+            ) {
+                val editorBg = if (settings.darkTheme) Color(0xFF121518) else Color.White
+                val gutterBg = if (settings.darkTheme) Color(0xFF1B2025) else Color(0xFFECECEC)
+                val activeStripBg = if (settings.darkTheme) Color(0xFF2B2A14) else Color(0xFFFFF8C5)
+                val editorTextColor = if (settings.darkTheme) Color(0xFFE6EDF3) else Color(0xFF1A1A1A)
 
-                            Box {
-                                IconButton(onClick = { editorMenuExpanded = true }) {
-                                    Icon(Icons.Default.MoreVert, contentDescription = "Editor Menu")
-                                }
-                                DropdownMenu(
-                                    expanded = editorMenuExpanded,
-                                    onDismissRequest = { editorMenuExpanded = false; fileSubMenuExpanded = false },
-                                    containerColor = dialogContainer
+                Surface(color = MaterialTheme.colorScheme.background, modifier = Modifier.fillMaxSize()) {
+                    Column(modifier = Modifier.fillMaxSize()) {
+                        TopAppBar(
+                            title = {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    DropdownMenuItem(
-                                        text = { Text("File ▸") },
-                                        onClick = { fileSubMenuExpanded = !fileSubMenuExpanded }
+                                    Text(
+                                        text = fileName,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier
+                                            .weight(1f, fill = false)
+                                            .clickable { showEditorInfoDialog = true }
                                     )
-                                    if (fileSubMenuExpanded) {
+                                    Spacer(Modifier.width(6.dp))
+                                    Text(
+                                        text = "$cursorLine:$lineCount $editorCharset",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
+                                }
+                            },
+                            navigationIcon = {
+                                IconButton(onClick = { closeEditor() }) {
+                                    Icon(Icons.Default.Close, contentDescription = "Close Editor")
+                                }
+                            },
+                            actions = {
+                                IconButton(
+                                    enabled = undoStack.isNotEmpty() && !editorReadOnly,
+                                    onClick = {
+                                        val prev = undoStack.last()
+                                        undoStack = undoStack.dropLast(1)
+                                        redoStack = redoStack + editorValue.text
+                                        editorValue = TextFieldValue(prev, TextRange(prev.length))
+                                    }
+                                ) { Icon(Icons.Default.Undo, contentDescription = "Undo") }
+
+                                IconButton(
+                                    enabled = redoStack.isNotEmpty() && !editorReadOnly,
+                                    onClick = {
+                                        val next = redoStack.last()
+                                        redoStack = redoStack.dropLast(1)
+                                        undoStack = undoStack + editorValue.text
+                                        editorValue = TextFieldValue(next, TextRange(next.length))
+                                    }
+                                ) { Icon(Icons.Default.Redo, contentDescription = "Redo") }
+
+                                IconButton(
+                                    onClick = {
+                                        val target = editorFile ?: File(currentDir(), "untitled_${System.currentTimeMillis()}.txt")
+                                        val ok = FileOps.writeTextSafe(target, editorValue.text, settings.createBackupOnSave)
+                                        editorFile = target
+                                        editorOriginalText = editorValue.text
+                                        statusMessage = if (ok) "Saved ${target.name}" else "Save failed"
+                                        recordActivity("Editor", "Saved ${target.name}")
+                                        StorageScanner.invalidateCache(); refreshTrigger++
+                                    }
+                                ) { Icon(Icons.Default.Save, contentDescription = "Save") }
+
+                                IconButton(onClick = { editorLineActionSheet = true }) {
+                                    Icon(Icons.Default.Edit, contentDescription = "Line Tools")
+                                }
+
+                                Box {
+                                    IconButton(onClick = { editorMenuExpanded = true }) {
+                                        Icon(Icons.Default.MoreVert, contentDescription = "Editor Menu")
+                                    }
+                                    DropdownMenu(
+                                        expanded = editorMenuExpanded,
+                                        onDismissRequest = { editorMenuExpanded = false; fileSubMenuExpanded = false },
+                                        containerColor = dialogContainer
+                                    ) {
                                         DropdownMenuItem(
-                                            text = { Text("  Info") },
-                                            onClick = {
-                                                showEditorInfoDialog = true
-                                                editorMenuExpanded = false; fileSubMenuExpanded = false
-                                            }
+                                            text = { Text("File ▸", color = colorScheme.onSurface) },
+                                            onClick = { fileSubMenuExpanded = !fileSubMenuExpanded }
+                                        )
+                                        if (fileSubMenuExpanded) {
+                                            DropdownMenuItem(
+                                                text = { Text("  Info", color = colorScheme.onSurface) },
+                                                onClick = {
+                                                    showEditorInfoDialog = true
+                                                    editorMenuExpanded = false; fileSubMenuExpanded = false
+                                                }
+                                            )
+                                            DropdownMenuItem(
+                                                text = { Text("  Save as", color = colorScheme.onSurface) },
+                                                onClick = {
+                                                    saveAsNameInput = editorFile?.name ?: "untitled.txt"
+                                                    showSaveAsDialog = true
+                                                    editorMenuExpanded = false; fileSubMenuExpanded = false
+                                                }
+                                            )
+                                            DropdownMenuItem(
+                                                text = { Text("  Reload file", color = colorScheme.onSurface) },
+                                                onClick = {
+                                                    editorFile?.let { openFileInEditor(it) }
+                                                    editorMenuExpanded = false; fileSubMenuExpanded = false
+                                                }
+                                            )
+                                            DropdownMenuItem(
+                                                text = { Text("  Statistics", color = colorScheme.onSurface) },
+                                                onClick = {
+                                                    showEditorStatsDialog = true
+                                                    editorMenuExpanded = false; fileSubMenuExpanded = false
+                                                }
+                                            )
+                                        }
+                                        DropdownMenuItem(
+                                            text = { Text("Search", color = colorScheme.onSurface) },
+                                            onClick = { showEditorSearch = !showEditorSearch; editorMenuExpanded = false }
                                         )
                                         DropdownMenuItem(
-                                            text = { Text("  Save as") },
-                                            onClick = {
-                                                saveAsNameInput = editorFile?.name ?: "untitled.txt"
-                                                showSaveAsDialog = true
-                                                editorMenuExpanded = false; fileSubMenuExpanded = false
-                                            }
+                                            text = { Text("Jump to line", color = colorScheme.onSurface) },
+                                            onClick = { jumpLineInput = cursorLine.toString(); showJumpLineDialog = true; editorMenuExpanded = false }
                                         )
                                         DropdownMenuItem(
-                                            text = { Text("  Reload file") },
-                                            onClick = {
-                                                editorFile?.let { openFileInEditor(it) }
-                                                editorMenuExpanded = false; fileSubMenuExpanded = false
-                                            }
+                                            text = { Text("Word wrap (${if (editorWordWrap) "ON" else "OFF"})", color = colorScheme.onSurface) },
+                                            onClick = { editorWordWrap = !editorWordWrap; editorMenuExpanded = false }
                                         )
                                         DropdownMenuItem(
-                                            text = { Text("  Statistics") },
-                                            onClick = {
-                                                showEditorStatsDialog = true
-                                                editorMenuExpanded = false; fileSubMenuExpanded = false
-                                            }
+                                            text = { Text("Read-only mode (${if (editorReadOnly) "ON" else "OFF"})", color = colorScheme.onSurface) },
+                                            onClick = { editorReadOnly = !editorReadOnly; editorMenuExpanded = false }
+                                        )
+                                        DropdownMenuItem(
+                                            text = { Text("Preferences", color = colorScheme.onSurface) },
+                                            onClick = { showEditorPrefsDialog = true; editorMenuExpanded = false }
+                                        )
+                                        DropdownMenuItem(
+                                            text = { Text("Close file", color = colorScheme.onSurface) },
+                                            onClick = { editorMenuExpanded = false; closeEditor() }
                                         )
                                     }
-                                    DropdownMenuItem(
-                                        text = { Text("Search") },
-                                        onClick = { showEditorSearch = !showEditorSearch; editorMenuExpanded = false }
-                                    )
-                                    DropdownMenuItem(
-                                        text = { Text("Jump to line") },
-                                        onClick = { jumpLineInput = cursorLine.toString(); showJumpLineDialog = true; editorMenuExpanded = false }
-                                    )
-                                    DropdownMenuItem(
-                                        text = { Text("Word wrap (${if (editorWordWrap) "ON" else "OFF"})") },
-                                        onClick = { editorWordWrap = !editorWordWrap; editorMenuExpanded = false }
-                                    )
-                                    DropdownMenuItem(
-                                        text = { Text("Read-only mode (${if (editorReadOnly) "ON" else "OFF"})") },
-                                        onClick = { editorReadOnly = !editorReadOnly; editorMenuExpanded = false }
-                                    )
-                                    DropdownMenuItem(
-                                        text = { Text("Preferences") },
-                                        onClick = { showEditorPrefsDialog = true; editorMenuExpanded = false }
-                                    )
-                                    DropdownMenuItem(
-                                        text = { Text("Close file") },
-                                        onClick = { editorMenuExpanded = false; closeEditor() }
-                                    )
                                 }
                             }
                         }
-                    )
 
-                    if (showEditorSearch) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            OutlinedTextField(
-                                value = editorSearchQuery,
-                                onValueChange = { q ->
-                                    editorSearchQuery = q
+                        if (showEditorSearch) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                OutlinedTextField(
+                                    value = editorSearchQuery,
+                                    onValueChange = { q ->
+                                        editorSearchQuery = q
+                                        if (q.isNotEmpty()) {
+                                            val idx = editorValue.text.indexOf(q, ignoreCase = true)
+                                            if (idx >= 0) {
+                                                editorValue = editorValue.copy(selection = TextRange(idx, idx + q.length))
+                                            }
+                                        }
+                                    },
+                                    placeholder = { Text("Find in file") },
+                                    singleLine = true,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                TextButton(onClick = {
+                                    val q = editorSearchQuery
                                     if (q.isNotEmpty()) {
-                                        val idx = editorValue.text.indexOf(q, ignoreCase = true)
+                                        val start = editorValue.selection.end.coerceIn(0, editorValue.text.length)
+                                        val idx = editorValue.text.indexOf(q, startIndex = start, ignoreCase = true).let {
+                                            if (it >= 0) it else editorValue.text.indexOf(q, ignoreCase = true)
+                                        }
                                         if (idx >= 0) {
                                             editorValue = editorValue.copy(selection = TextRange(idx, idx + q.length))
                                         }
                                     }
-                                },
-                                placeholder = { Text("Find in file") },
-                                singleLine = true,
-                                modifier = Modifier.weight(1f)
-                            )
-                            TextButton(onClick = {
-                                val q = editorSearchQuery
-                                if (q.isNotEmpty()) {
-                                    val start = editorValue.selection.end.coerceIn(0, editorValue.text.length)
-                                    val idx = editorValue.text.indexOf(q, startIndex = start, ignoreCase = true).let {
-                                        if (it >= 0) it else editorValue.text.indexOf(q, ignoreCase = true)
-                                    }
-                                    if (idx >= 0) {
-                                        editorValue = editorValue.copy(selection = TextRange(idx, idx + q.length))
-                                    }
-                                }
-                            }) { Text("Next") }
+                                }) { Text("Next") }
+                            }
                         }
-                    }
 
-                    // Full-height editor body: gutter + active-line strip + synced scroll
-                    BoxWithConstraints(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .weight(1f)
-                            .background(editorBg)
-                    ) {
-                        val viewportHeight = maxHeight
-                        val lineHeightSp = (editorFontSize * 1.35f).sp
-                        val lineHeightDp = with(LocalDensity.current) { lineHeightSp.toDp() }
-                        val activeStripOffsetDp = ((cursorLine - 1).coerceAtLeast(0) * lineHeightDp.value).dp
-
-                        Row(
+                        BoxWithConstraints(
                             modifier = Modifier
-                                .fillMaxSize()
-                                .verticalScroll(editorScrollState)
+                                .fillMaxWidth()
+                                .weight(1f)
+                                .background(editorBg)
                         ) {
-                            if (editorShowLineNumbers) {
-                                Column(
-                                    modifier = Modifier
-                                        .width(42.dp)
-                                        .heightIn(min = viewportHeight)
-                                        .background(gutterBg)
-                                        .padding(top = 6.dp, bottom = 24.dp),
-                                    horizontalAlignment = Alignment.End
-                                ) {
-                                    for (idx in 0 until lineCount) {
-                                        Text(
-                                            text = "${idx + 1}",
-                                            style = MaterialTheme.typography.labelSmall.copy(
-                                                fontSize = (editorFontSize - 3).sp,
-                                                lineHeight = lineHeightSp
-                                            ),
-                                            fontFamily = FontFamily.Monospace,
-                                            color = if (idx + 1 == cursorLine) Color(0xFF66BB6A) else Color(0xFF8E99A4),
-                                            modifier = Modifier.padding(end = 8.dp)
-                                        )
-                                    }
-                                }
-                            }
+                            val viewportHeight = maxHeight
+                            val lineHeightSp = (editorFontSize * 1.35f).sp
+                            val lineHeightDp = with(LocalDensity.current) { lineHeightSp.toDp() }
+                            val activeStripOffsetDp = ((cursorLine - 1).coerceAtLeast(0) * lineHeightDp.value).dp
 
-                            Box(
+                            Row(
                                 modifier = Modifier
-                                    .weight(1f)
-                                    .heightIn(min = viewportHeight)
+                                    .fillMaxSize()
+                                    .verticalScroll(editorScrollState)
                             ) {
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .offset(y = activeStripOffsetDp + 6.dp)
-                                        .height(lineHeightDp)
-                                        .background(activeStripBg)
-                                )
-
-                                BasicTextField(
-                                    value = editorValue,
-                                    readOnly = editorReadOnly,
-                                    onValueChange = { newVal ->
-                                        if (newVal.text != editorValue.text) {
-                                            undoStack = (undoStack + editorValue.text).takeLast(50)
-                                            redoStack = emptyList()
-                                        }
-                                        editorValue = newVal
-                                    },
-                                    singleLine = !editorWordWrap,
-                                    cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-                                    textStyle = LocalTextStyle.current.copy(
-                                        fontFamily = FontFamily.Monospace,
-                                        fontSize = editorFontSize.sp,
-                                        lineHeight = lineHeightSp,
-                                        color = editorTextColor
-                                    ),
-                                    modifier = Modifier
-                                        .fillMaxSize()
-                                        .padding(start = 8.dp, end = 20.dp, top = 6.dp, bottom = 24.dp)
-                                )
-                            }
-                        }
-
-                        val maxScroll = editorScrollState.maxValue
-                        if (maxScroll > 0 && showFastScrollbar) {
-                            BoxWithConstraints(
-                                modifier = Modifier
-                                    .align(Alignment.CenterEnd)
-                                    .fillMaxHeight()
-                                    .width(24.dp)
-                                    .padding(vertical = 8.dp, horizontal = 4.dp)
-                            ) {
-                                val density = LocalDensity.current
-                                val trackHeightPx = constraints.maxHeight.toFloat().coerceAtLeast(1f)
-                                val thumbHeightDp = 56.dp
-                                val thumbHeightPx = with(density) { thumbHeightDp.toPx() }
-                                val travelPx = (trackHeightPx - thumbHeightPx).coerceAtLeast(1f)
-                                val fraction = (editorScrollState.value.toFloat() / maxScroll.toFloat()).coerceIn(0f, 1f)
-                                val thumbOffsetDp = with(density) { (fraction * travelPx).toDp() }
-
-                                Box(
-                                    modifier = Modifier
-                                        .align(Alignment.TopEnd)
-                                        .offset(y = thumbOffsetDp)
-                                        .width(8.dp)
-                                        .height(thumbHeightDp)
-                                        .clip(RoundedCornerShape(4.dp))
-                                        .background(Color(0xFF9E9E9E).copy(alpha = 0.78f))
-                                        .pointerInput(maxScroll, travelPx) {
-                                            var accumPx = fraction * travelPx
-                                            detectVerticalDragGestures(
-                                                onDragStart = { showFastScrollbar = true },
-                                                onDragEnd = { },
-                                                onVerticalDrag = { change, dragAmount ->
-                                                    change.consume()
-                                                    accumPx = (accumPx + dragAmount).coerceIn(0f, travelPx)
-                                                    val target = ((accumPx / travelPx) * maxScroll).toInt()
-                                                    scope.launch { editorScrollState.scrollTo(target) }
-                                                }
+                                if (editorShowLineNumbers) {
+                                    Column(
+                                        modifier = Modifier
+                                            .width(42.dp)
+                                            .heightIn(min = viewportHeight)
+                                            .background(gutterBg)
+                                            .padding(top = 6.dp, bottom = 24.dp),
+                                        horizontalAlignment = Alignment.End
+                                    ) {
+                                        for (idx in 0 until lineCount) {
+                                            Text(
+                                                text = "${idx + 1}",
+                                                style = MaterialTheme.typography.labelSmall.copy(
+                                                    fontSize = (editorFontSize - 3).sp,
+                                                    lineHeight = lineHeightSp
+                                                ),
+                                                fontFamily = FontFamily.Monospace,
+                                                color = if (idx + 1 == cursorLine) Color(0xFF66BB6A) else Color(0xFF8E99A4),
+                                                modifier = Modifier.padding(end = 8.dp)
                                             )
                                         }
+                                    }
+                                }
+
+                                Box(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .heightIn(min = viewportHeight)
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .offset(y = activeStripOffsetDp + 6.dp)
+                                            .height(lineHeightDp)
+                                            .background(activeStripBg)
+                                    )
+
+                                    BasicTextField(
+                                        value = editorValue,
+                                        readOnly = editorReadOnly,
+                                        onValueChange = { newVal ->
+                                            if (newVal.text != editorValue.text) {
+                                                undoStack = (undoStack + editorValue.text).takeLast(50)
+                                                redoStack = emptyList()
+                                            }
+                                            editorValue = newVal
+                                        },
+                                        singleLine = !editorWordWrap,
+                                        cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                                        textStyle = LocalTextStyle.current.copy(
+                                            fontFamily = FontFamily.Monospace,
+                                            fontSize = editorFontSize.sp,
+                                            lineHeight = lineHeightSp,
+                                            color = editorTextColor
+                                        ),
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .padding(start = 8.dp, end = 20.dp, top = 6.dp, bottom = 24.dp)
+                                    )
+                                }
+                            }
+
+                            val maxScroll = editorScrollState.maxValue
+                            if (maxScroll > 0 && showFastScrollbar) {
+                                BoxWithConstraints(
+                                    modifier = Modifier
+                                        .align(Alignment.CenterEnd)
+                                        .fillMaxHeight()
+                                        .width(24.dp)
+                                        .padding(vertical = 8.dp, horizontal = 4.dp)
+                                ) {
+                                    val density = LocalDensity.current
+                                    val trackHeightPx = constraints.maxHeight.toFloat().coerceAtLeast(1f)
+                                    val thumbHeightDp = 56.dp
+                                    val thumbHeightPx = with(density) { thumbHeightDp.toPx() }
+                                    val travelPx = (trackHeightPx - thumbHeightPx).coerceAtLeast(1f)
+                                    val fraction = (editorScrollState.value.toFloat() / maxScroll.toFloat()).coerceIn(0f, 1f)
+                                    val thumbOffsetDp = with(density) { (fraction * travelPx).toDp() }
+
+                                    Box(
+                                        modifier = Modifier
+                                            .align(Alignment.TopEnd)
+                                            .offset(y = thumbOffsetDp)
+                                            .width(8.dp)
+                                            .height(thumbHeightDp)
+                                            .clip(RoundedCornerShape(4.dp))
+                                            .background(Color(0xFF9E9E9E).copy(alpha = 0.78f))
+                                            .pointerInput(maxScroll, travelPx) {
+                                                var accumPx = fraction * travelPx
+                                                detectVerticalDragGestures(
+                                                    onDragStart = { showFastScrollbar = true },
+                                                    onDragEnd = { },
+                                                    onVerticalDrag = { change, dragAmount ->
+                                                        change.consume()
+                                                        accumPx = (accumPx + dragAmount).coerceIn(0f, travelPx)
+                                                        val target = ((accumPx / travelPx) * maxScroll).toInt()
+                                                        scope.launch { editorScrollState.scrollTo(target) }
+                                                    }
+                                                )
+                                            }
+                                    )
+                                }
+                            }
+                        }
+
+                        val symbols = listOf("→", "/", "+", "-", "*", "=", "<", ">", "{", "}", ";", "\"")
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .background(MaterialTheme.colorScheme.surfaceVariant)
+                                .horizontalScroll(rememberScrollState())
+                                .padding(horizontal = 6.dp, vertical = 4.dp),
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            symbols.forEach { sym ->
+                                TextButton(
+                                    enabled = !editorReadOnly,
+                                    onClick = {
+                                        val insert = if (sym == "→") "    " else sym
+                                        val start = editorValue.selection.start.coerceIn(0, editorValue.text.length)
+                                        val end = editorValue.selection.end.coerceIn(start, editorValue.text.length)
+                                        val updated = editorValue.text.replaceRange(start, end, insert)
+                                        undoStack = (undoStack + editorValue.text).takeLast(50)
+                                        editorValue = TextFieldValue(updated, TextRange(start + insert.length))
+                                    },
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+                                ) {
+                                    Text(sym, fontFamily = FontFamily.Monospace)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (editorLineActionSheet) {
+                ModalBottomSheet(
+                    containerColor = dialogContainer,
+                    onDismissRequest = { editorLineActionSheet = false }
+                ) {
+                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text("Line & Text Tools", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                        MenuActionRow("Duplicate line") {
+                            val range = currentLineRange()
+                            val line = editorValue.text.substring(range)
+                            mutateEditor { it.replaceRange(range.last + 1, range.last + 1, "\n$line") }
+                            editorLineActionSheet = false
+                        }
+                        MenuActionRow("Delete line") {
+                            val range = currentLineRange()
+                            mutateEditor { text ->
+                                val start = if (range.first > 0) range.first - 1 else 0
+                                val end = (range.last + 1).coerceAtMost(text.length)
+                                text.removeRange(start, end)
+                            }
+                            editorLineActionSheet = false
+                        }
+                        MenuActionRow("Empty line") {
+                            val range = currentLineRange()
+                            mutateEditor { it.replaceRange(range, "") }
+                            editorLineActionSheet = false
+                        }
+                        MenuActionRow("Convert to UPPERCASE") {
+                            mutateEditor { it.uppercase(Locale.getDefault()) }
+                            editorLineActionSheet = false
+                        }
+                        MenuActionRow("Convert to lowercase") {
+                            mutateEditor { it.lowercase(Locale.getDefault()) }
+                            editorLineActionSheet = false
+                        }
+                        MenuActionRow("Increase Indent (+4 spaces)") {
+                            val range = currentLineRange()
+                            mutateEditor { it.replaceRange(range.first, range.first, "    ") }
+                            editorLineActionSheet = false
+                        }
+                        MenuActionRow("Decrease Indent (-4 spaces)") {
+                            val range = currentLineRange()
+                            mutateEditor { text ->
+                                val line = text.substring(range)
+                                val trimmed = line.removePrefix("    ").removePrefix("\t")
+                                text.replaceRange(range, trimmed)
+                            }
+                            editorLineActionSheet = false
+                        }
+                    }
+                }
+            }
+        }
+
+        // File Info Dialog
+        if (showEditorInfoDialog) {
+            AlertDialog(
+                containerColor = dialogContainer,
+                onDismissRequest = { showEditorInfoDialog = false },
+                title = { Text(editorFile?.name ?: "untitled") },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text("Path", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+                        Text(editorFile?.absolutePath ?: "untitled")
+                        Text("Charset", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+                        Text(editorCharset)
+                        Text("Linebreak", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+                        Text(editorLinebreak)
+                    }
+                },
+                confirmButton = {
+                    TextButton(onClick = { showEditorInfoDialog = false }) { Text("CLOSE") }
+                },
+                dismissButton = {
+                    TextButton(onClick = {
+                        showEditorInfoDialog = false
+                        showEditorStatsDialog = true
+                    }) { Text("STATISTICS") }
+                }
+            )
+        }
+
+        // Statistics Dialog
+        if (showEditorStatsDialog) {
+            val text = editorValue.text
+            val byteCount = text.toByteArray(Charsets.UTF_8).size
+            val charCount = text.length
+            val wordCount = text.trim().takeIf { it.isNotEmpty() }?.split(Regex("\\s+"))?.size ?: 0
+            val chineseCount = text.count { ch ->
+                Character.UnicodeBlock.of(ch) in listOf(
+                    Character.UnicodeBlock.CJK_UNIFIED_IDEOGRAPHS,
+                    Character.UnicodeBlock.CJK_UNIFIED_IDEOGRAPHS_EXTENSION_A,
+                    Character.UnicodeBlock.CJK_COMPATIBILITY_IDEOGRAPHS
+                )
+            }
+            val lineCountStat = text.split('\n').size
+
+            AlertDialog(
+                containerColor = dialogContainer,
+                onDismissRequest = { showEditorStatsDialog = false },
+                title = { Text("Statistics") },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.fillMaxWidth()) {
+                        Text("Byte count: $byteCount")
+                        Text("Character count: $charCount")
+                        Text("Word count : $wordCount")
+                        Text("Chinese count : $chineseCount")
+                        Text("Line count : $lineCountStat")
+                    }
+                },
+                confirmButton = {
+                    TextButton(onClick = { showEditorStatsDialog = false }) { Text("CLOSE") }
+                }
+            )
+        }
+
+        if (showSaveAsDialog) {
+            AlertDialog(
+                containerColor = dialogContainer,
+                onDismissRequest = { showSaveAsDialog = false },
+                title = { Text("Save as") },
+                text = {
+                    OutlinedTextField(
+                        value = saveAsNameInput,
+                        onValueChange = { saveAsNameInput = it },
+                        singleLine = true
+                    )
+                },
+                confirmButton = {
+                    TextButton(onClick = {
+                        val clean = saveAsNameInput.ifBlank { "untitled.txt" }
+                        val target = File(currentDir(), clean)
+                        val ok = FileOps.writeTextSafe(target, editorValue.text, settings.createBackupOnSave)
+                        editorFile = target
+                        editorOriginalText = editorValue.text
+                        statusMessage = if (ok) "Saved as ${target.name}" else "Save as failed"
+                        StorageScanner.invalidateCache(); refreshTrigger++
+                        showSaveAsDialog = false
+                    }) { Text("Save") }
+                },
+                dismissButton = { TextButton(onClick = { showSaveAsDialog = false }) { Text("Cancel") } }
+            )
+        }
+
+        if (showEditorPrefsDialog) {
+            AlertDialog(
+                containerColor = dialogContainer,
+                onDismissRequest = { showEditorPrefsDialog = false },
+                title = { Text("Editor Preferences") },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text("Show line numbers", modifier = Modifier.weight(1f))
+                            Switch(checked = editorShowLineNumbers, onCheckedChange = { editorShowLineNumbers = it })
+                        }
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text("Word wrap", modifier = Modifier.weight(1f))
+                            Switch(checked = editorWordWrap, onCheckedChange = { editorWordWrap = it })
+                        }
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text("Double confirm before exit", modifier = Modifier.weight(1f))
+                            Switch(checked = editorDoubleConfirmExit, onCheckedChange = { editorDoubleConfirmExit = it })
+                        }
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text("Font size: ${editorFontSize}sp", modifier = Modifier.weight(1f))
+                            TextButton(onClick = { editorFontSize = (editorFontSize - 1).coerceIn(11, 24) }) { Text("-") }
+                            TextButton(onClick = { editorFontSize = (editorFontSize + 1).coerceIn(11, 24) }) { Text("+") }
+                        }
+                    }
+                },
+                confirmButton = { TextButton(onClick = { showEditorPrefsDialog = false }) { Text("Done") } }
+            )
+        }
+
+        if (showJumpLineDialog) {
+            AlertDialog(
+                containerColor = dialogContainer,
+                onDismissRequest = { showJumpLineDialog = false },
+                title = { Text("Jump to line") },
+                text = {
+                    OutlinedTextField(
+                        value = jumpLineInput,
+                        onValueChange = { jumpLineInput = it.filter(Char::isDigit) },
+                        singleLine = true
+                    )
+                },
+                confirmButton = {
+                    TextButton(onClick = {
+                        val targetLine = (jumpLineInput.toIntOrNull() ?: 1).coerceAtLeast(1)
+                        val lines = editorValue.text.split('\n')
+                        val lineIdx = (targetLine - 1).coerceAtMost((lines.size - 1).coerceAtLeast(0))
+                        val offset = lines.take(lineIdx).sumOf { it.length + 1 }
+                        editorValue = editorValue.copy(selection = TextRange(offset))
+                        showJumpLineDialog = false
+                    }) { Text("Go") }
+                },
+                dismissButton = { TextButton(onClick = { showJumpLineDialog = false }) { Text("Cancel") } }
+            )
+        }
+
+        // Terminal Simulator Tip Dialog + Full Shell Dialog
+        if (showTerminalTipDialog) {
+            AlertDialog(
+                containerColor = dialogContainer,
+                onDismissRequest = { showTerminalTipDialog = false; showTerminalDialog = true },
+                title = { Text("Tip") },
+                text = {
+                    Text(
+                        "Due to system limitations, execution permission in app data directories is restricted without root. " +
+                            "Basic shell commands (ls, pwd, id, echo) can still run in storage context."
+                    )
+                },
+                confirmButton = {
+                    TextButton(onClick = { showTerminalTipDialog = false; showTerminalDialog = true }) { Text("CLOSE") }
+                },
+                dismissButton = {
+                    TextButton(onClick = {
+                        settings = settings.copy(showTerminalTip = false)
+                        showTerminalTipDialog = false
+                        showTerminalDialog = true
+                    }) { Text("NEVER SHOW") }
+                }
+            )
+        }
+
+        if (showTerminalDialog) {
+            TerminalSimulatorDialog(
+                dialogProps = fullScreenDialogProps,
+                initialDir = currentDir(),
+                onStatus = { msg -> statusMessage = msg; recordActivity("Terminal", msg) },
+                onDismiss = { showTerminalDialog = false }
+            )
+        }
+
+        // Activity Record Dialog
+        if (showActivityRecordDialog) {
+            var showMoreInfo by remember { mutableStateOf(false) }
+            AlertDialog(
+                containerColor = dialogContainer,
+                onDismissRequest = { showActivityRecordDialog = false },
+                title = { Text("Activity Record") },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if (showMoreInfo) {
+                            Text(
+                                "In-app session events are logged automatically. System-wide recording requires enabling an AccessibilityService in Android Settings.",
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                            HorizontalDivider()
+                        }
+                        LazyColumn(modifier = Modifier.height(220.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            items(activityLogs) { item ->
+                                Text(
+                                    "[${item.time}] ${item.tag}: ${item.detail}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontFamily = FontFamily.Monospace
                                 )
                             }
                         }
                     }
-
-                    // Bottom quick-symbol bar
-                    val symbols = listOf("→", "/", "+", "-", "*", "=", "<", ">", "{", "}", ";", "\"")
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .background(MaterialTheme.colorScheme.surfaceVariant)
-                            .horizontalScroll(rememberScrollState())
-                            .padding(horizontal = 6.dp, vertical = 4.dp),
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        symbols.forEach { sym ->
-                            TextButton(
-                                enabled = !editorReadOnly,
-                                onClick = {
-                                    val insert = if (sym == "→") "    " else sym
-                                    val start = editorValue.selection.start.coerceIn(0, editorValue.text.length)
-                                    val end = editorValue.selection.end.coerceIn(start, editorValue.text.length)
-                                    val updated = editorValue.text.replaceRange(start, end, insert)
-                                    undoStack = (undoStack + editorValue.text).takeLast(50)
-                                    editorValue = TextFieldValue(updated, TextRange(start + insert.length))
-                                },
-                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
-                            ) {
-                                Text(sym, fontFamily = FontFamily.Monospace)
-                            }
+                },
+                confirmButton = {
+                    TextButton(onClick = {
+                        showActivityRecordDialog = false
+                        Toast.makeText(context, "Please click [ Activity Record ]", Toast.LENGTH_SHORT).show()
+                        try {
+                            context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+                        } catch (_: Exception) {
+                            statusMessage = "Unable to open Accessibility Settings"
                         }
+                    }) { Text("START SERVICE") }
+                },
+                dismissButton = {
+                    Row {
+                        TextButton(onClick = { showMoreInfo = !showMoreInfo }) { Text("MORE") }
+                        TextButton(onClick = { showActivityRecordDialog = false }) { Text("CLOSE") }
                     }
                 }
-            }
-        }
-
-        if (editorLineActionSheet) {
-            ModalBottomSheet(
-                containerColor = dialogContainer,
-                onDismissRequest = { editorLineActionSheet = false }
-            ) {
-                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text("Line & Text Tools", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                    MenuActionRow("Duplicate line") {
-                        val range = currentLineRange()
-                        val line = editorValue.text.substring(range)
-                        mutateEditor { it.replaceRange(range.last + 1, range.last + 1, "\n$line") }
-                        editorLineActionSheet = false
-                    }
-                    MenuActionRow("Delete line") {
-                        val range = currentLineRange()
-                        mutateEditor { text ->
-                            val start = if (range.first > 0) range.first - 1 else 0
-                            val end = (range.last + 1).coerceAtMost(text.length)
-                            text.removeRange(start, end)
-                        }
-                        editorLineActionSheet = false
-                    }
-                    MenuActionRow("Empty line") {
-                        val range = currentLineRange()
-                        mutateEditor { it.replaceRange(range, "") }
-                        editorLineActionSheet = false
-                    }
-                    MenuActionRow("Convert to UPPERCASE") {
-                        mutateEditor { it.uppercase(Locale.getDefault()) }
-                        editorLineActionSheet = false
-                    }
-                    MenuActionRow("Convert to lowercase") {
-                        mutateEditor { it.lowercase(Locale.getDefault()) }
-                        editorLineActionSheet = false
-                    }
-                    MenuActionRow("Increase Indent (+4 spaces)") {
-                        val range = currentLineRange()
-                        mutateEditor { it.replaceRange(range.first, range.first, "    ") }
-                        editorLineActionSheet = false
-                    }
-                    MenuActionRow("Decrease Indent (-4 spaces)") {
-                        val range = currentLineRange()
-                        mutateEditor { text ->
-                            val line = text.substring(range)
-                            val trimmed = line.removePrefix("    ").removePrefix("\t")
-                            text.replaceRange(range, trimmed)
-                        }
-                        editorLineActionSheet = false
-                    }
-                }
-            }
-        }
-    }
-
-    // File Info Dialog
-    if (showEditorInfoDialog) {
-        AlertDialog(
-            containerColor = dialogContainer,
-            onDismissRequest = { showEditorInfoDialog = false },
-            title = { Text(editorFile?.name ?: "untitled") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text("Path", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
-                    Text(editorFile?.absolutePath ?: "untitled")
-                    Text("Charset", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
-                    Text(editorCharset)
-                    Text("Linebreak", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
-                    Text(editorLinebreak)
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = { showEditorInfoDialog = false }) { Text("CLOSE") }
-            },
-            dismissButton = {
-                TextButton(onClick = {
-                    showEditorInfoDialog = false
-                    showEditorStatsDialog = true
-                }) { Text("STATISTICS") }
-            }
-        )
-    }
-
-    // Statistics Dialog
-    if (showEditorStatsDialog) {
-        val text = editorValue.text
-        val byteCount = text.toByteArray(Charsets.UTF_8).size
-        val charCount = text.length
-        val wordCount = text.trim().takeIf { it.isNotEmpty() }?.split(Regex("\\s+"))?.size ?: 0
-        val chineseCount = text.count { ch ->
-            Character.UnicodeBlock.of(ch) in listOf(
-                Character.UnicodeBlock.CJK_UNIFIED_IDEOGRAPHS,
-                Character.UnicodeBlock.CJK_UNIFIED_IDEOGRAPHS_EXTENSION_A,
-                Character.UnicodeBlock.CJK_COMPATIBILITY_IDEOGRAPHS
             )
         }
-        val lineCountStat = text.split('\n').size
 
-        AlertDialog(
-            containerColor = dialogContainer,
-            onDismissRequest = { showEditorStatsDialog = false },
-            title = { Text("Statistics") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.fillMaxWidth()) {
-                    Text("Byte count: $byteCount")
-                    Text("Character count: $charCount")
-                    Text("Word count : $wordCount")
-                    Text("Chinese count : $chineseCount")
-                    Text("Line count : $lineCountStat")
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = { showEditorStatsDialog = false }) { Text("CLOSE") }
-            }
-        )
-    }
-
-    if (showSaveAsDialog) {
-        AlertDialog(
-            containerColor = dialogContainer,
-            onDismissRequest = { showSaveAsDialog = false },
-            title = { Text("Save as") },
-            text = {
-                OutlinedTextField(
-                    value = saveAsNameInput,
-                    onValueChange = { saveAsNameInput = it },
-                    singleLine = true
-                )
-            },
-            confirmButton = {
-                TextButton(onClick = {
-                    val clean = saveAsNameInput.ifBlank { "untitled.txt" }
-                    val target = File(currentDir(), clean)
-                    val ok = FileOps.writeTextSafe(target, editorValue.text, settings.createBackupOnSave)
-                    editorFile = target
-                    editorOriginalText = editorValue.text
-                    statusMessage = if (ok) "Saved as ${target.name}" else "Save as failed"
-                    StorageScanner.invalidateCache(); refreshTrigger++
-                    showSaveAsDialog = false
-                }) { Text("Save") }
-            },
-            dismissButton = { TextButton(onClick = { showSaveAsDialog = false }) { Text("Cancel") } }
-        )
-    }
-
-    if (showEditorPrefsDialog) {
-        AlertDialog(
-            containerColor = dialogContainer,
-            onDismissRequest = { showEditorPrefsDialog = false },
-            title = { Text("Editor Preferences") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("Show line numbers", modifier = Modifier.weight(1f))
-                        Switch(checked = editorShowLineNumbers, onCheckedChange = { editorShowLineNumbers = it })
-                    }
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("Word wrap", modifier = Modifier.weight(1f))
-                        Switch(checked = editorWordWrap, onCheckedChange = { editorWordWrap = it })
-                    }
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("Double confirm before exit", modifier = Modifier.weight(1f))
-                        Switch(checked = editorDoubleConfirmExit, onCheckedChange = { editorDoubleConfirmExit = it })
-                    }
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("Font size: ${editorFontSize}sp", modifier = Modifier.weight(1f))
-                        TextButton(onClick = { editorFontSize = (editorFontSize - 1).coerceIn(11, 24) }) { Text("-") }
-                        TextButton(onClick = { editorFontSize = (editorFontSize + 1).coerceIn(11, 24) }) { Text("+") }
-                    }
-                }
-            },
-            confirmButton = { TextButton(onClick = { showEditorPrefsDialog = false }) { Text("Done") } }
-        )
-    }
-
-    if (showJumpLineDialog) {
-        AlertDialog(
-            containerColor = dialogContainer,
-            onDismissRequest = { showJumpLineDialog = false },
-            title = { Text("Jump to line") },
-            text = {
-                OutlinedTextField(
-                    value = jumpLineInput,
-                    onValueChange = { jumpLineInput = it.filter(Char::isDigit) },
-                    singleLine = true
-                )
-            },
-            confirmButton = {
-                TextButton(onClick = {
-                    val targetLine = (jumpLineInput.toIntOrNull() ?: 1).coerceAtLeast(1)
-                    val lines = editorValue.text.split('\n')
-                    val lineIdx = (targetLine - 1).coerceAtMost((lines.size - 1).coerceAtLeast(0))
-                    val offset = lines.take(lineIdx).sumOf { it.length + 1 }
-                    editorValue = editorValue.copy(selection = TextRange(offset))
-                    showJumpLineDialog = false
-                }) { Text("Go") }
-            },
-            dismissButton = { TextButton(onClick = { showJumpLineDialog = false }) { Text("Cancel") } }
-        )
-    }
-
-    // Terminal Simulator Tip Dialog + Full Shell Dialog
-    if (showTerminalTipDialog) {
-        AlertDialog(
-            containerColor = dialogContainer,
-            onDismissRequest = { showTerminalTipDialog = false; showTerminalDialog = true },
-            title = { Text("Tip") },
-            text = {
-                Text(
-                    "Due to system limitations, execution permission in app data directories is restricted without root. " +
-                        "Basic shell commands (ls, pwd, id, echo) can still run in storage context."
-                )
-            },
-            confirmButton = {
-                TextButton(onClick = { showTerminalTipDialog = false; showTerminalDialog = true }) { Text("CLOSE") }
-            },
-            dismissButton = {
-                TextButton(onClick = {
-                    settings = settings.copy(showTerminalTip = false)
-                    showTerminalTipDialog = false
-                    showTerminalDialog = true
-                }) { Text("NEVER SHOW") }
-            }
-        )
-    }
-
-    if (showTerminalDialog) {
-        TerminalSimulatorDialog(
-            dialogProps = fullScreenDialogProps,
-            initialDir = currentDir(),
-            onStatus = { msg -> statusMessage = msg; recordActivity("Terminal", msg) },
-            onDismiss = { showTerminalDialog = false }
-        )
-    }
-
-    // Activity Record Dialog
-    if (showActivityRecordDialog) {
-        var showMoreInfo by remember { mutableStateOf(false) }
-        AlertDialog(
-            containerColor = dialogContainer,
-            onDismissRequest = { showActivityRecordDialog = false },
-            title = { Text("Activity Record") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    if (showMoreInfo) {
-                        Text(
-                            "In-app session events are logged automatically. System-wide recording requires enabling an AccessibilityService in Android Settings.",
-                            style = MaterialTheme.typography.bodySmall
-                        )
-                        HorizontalDivider()
-                    }
-                    LazyColumn(modifier = Modifier.height(220.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        items(activityLogs) { item ->
-                            Text(
-                                "[${item.time}] ${item.tag}: ${item.detail}",
-                                style = MaterialTheme.typography.labelSmall,
-                                fontFamily = FontFamily.Monospace
-                            )
-                        }
-                    }
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = {
-                    showActivityRecordDialog = false
-                    Toast.makeText(context, "Please click [ Activity Record ]", Toast.LENGTH_SHORT).show()
-                    try {
-                        context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
-                    } catch (_: Exception) {
-                        statusMessage = "Unable to open Accessibility Settings"
-                    }
-                }) { Text("START SERVICE") }
-            },
-            dismissButton = {
-                Row {
-                    TextButton(onClick = { showMoreInfo = !showMoreInfo }) { Text("MORE") }
-                    TextButton(onClick = { showActivityRecordDialog = false }) { Text("CLOSE") }
+        // Smali Instructions Dialog
+        if (showSmaliDialog) {
+            var query by remember { mutableStateOf("") }
+            val filtered = remember(query) {
+                if (query.isBlank()) SmaliInstructionsData.items
+                else SmaliInstructionsData.items.filter {
+                    it.opcode.contains(query, ignoreCase = true) ||
+                        it.category.contains(query, ignoreCase = true) ||
+                        it.description.contains(query, ignoreCase = true)
                 }
             }
-        )
-    }
-
-    // Smali Instructions Dialog
-    if (showSmaliDialog) {
-        var query by remember { mutableStateOf("") }
-        val filtered = remember(query) {
-            if (query.isBlank()) SmaliInstructionsData.items
-            else SmaliInstructionsData.items.filter {
-                it.opcode.contains(query, ignoreCase = true) ||
-                    it.category.contains(query, ignoreCase = true) ||
-                    it.description.contains(query, ignoreCase = true)
-            }
-        }
-        AlertDialog(
-            containerColor = dialogContainer,
-            onDismissRequest = { showSmaliDialog = false },
-            title = { Text("Smali Instructions") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(
-                        value = query,
-                        onValueChange = { query = it },
-                        placeholder = { Text("Search opcode (e.g. invoke, const)") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    LazyColumn(modifier = Modifier.height(300.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        items(filtered) { item ->
-                            Surface(
-                                color = MaterialTheme.colorScheme.surfaceContainer,
-                                tonalElevation = 2.dp,
-                                shape = RoundedCornerShape(6.dp),
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Column(modifier = Modifier.padding(8.dp)) {
-                                    Text("${item.opcode}  •  ${item.category}", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.bodyMedium)
-                                    Text(item.syntax, fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.labelSmall)
-                                    Text(item.example, fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
-                                    Text(item.description, style = MaterialTheme.typography.bodySmall)
-                                }
-                            }
-                        }
-                    }
-                }
-            },
-            confirmButton = { TextButton(onClick = { showSmaliDialog = false }) { Text("Close") } }
-        )
-    }
-
-    // Deep APK / Archive Inspector Dialog
-    apkReport?.let { (file, report) ->
-        AlertDialog(
-            containerColor = dialogContainer,
-            onDismissRequest = { apkReport = null },
-            title = { Text("Inspect: ${file.name}") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(
-                        "Entries: ${report.entryCount}  |  DEX: ${report.dexCount}\n" +
-                            "Manifest: ${if (report.hasManifest) "YES" else "NO"}  |  " +
-                            "resources.arsc: ${if (report.hasResourcesArsc) "YES" else "NO"}  |  " +
-                            "Signed (META-INF): ${if (report.hasSignatureMetaInf) "YES" else "NO"}",
-                        style = MaterialTheme.typography.labelSmall,
-                        fontFamily = FontFamily.Monospace
-                    )
-                    HorizontalDivider()
-                    LazyColumn(modifier = Modifier.height(240.dp)) {
-                        items(report.topEntries) { line ->
-                            Text(line, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(vertical = 2.dp))
-                        }
-                    }
-                }
-            },
-            confirmButton = { TextButton(onClick = { apkReport = null }) { Text("Close") } }
-        )
-    }
-
-    // Hash Result Dialog
-    hashResult?.let { (name, hashes) ->
-        AlertDialog(
-            containerColor = dialogContainer,
-            onDismissRequest = { hashResult = null },
-            title = { Text("Hashes: $name") },
-            text = { Text(hashes, style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace) },
-            confirmButton = { TextButton(onClick = { hashResult = null }) { Text("OK") } }
-        )
-    }
-
-    // Rename / New Folder / Batch Rename Dialogs
-    renameTarget?.let { target ->
-        AlertDialog(
-            containerColor = dialogContainer,
-            onDismissRequest = { renameTarget = null },
-            title = { Text("Rename") },
-            text = { OutlinedTextField(value = renameInput, onValueChange = { renameInput = it }, singleLine = true) },
-            confirmButton = {
-                TextButton(onClick = {
-                    val ok = FileOps.renameItem(target, renameInput)
-                    statusMessage = if (ok) "Renamed to $renameInput" else "Rename failed"
-                    StorageScanner.invalidateCache(); refreshTrigger++; renameTarget = null
-                }) { Text("Rename") }
-            },
-            dismissButton = { TextButton(onClick = { renameTarget = null }) { Text("Cancel") } }
-        )
-    }
-
-    if (showNewFolderDialog) {
-        AlertDialog(
-            containerColor = dialogContainer,
-            onDismissRequest = { showNewFolderDialog = false },
-            title = { Text("New Folder") },
-            text = { OutlinedTextField(value = newFolderName, onValueChange = { newFolderName = it }, singleLine = true) },
-            confirmButton = {
-                TextButton(onClick = {
-                    val ok = FileOps.createFolder(currentDir(), newFolderName)
-                    statusMessage = if (ok) "Created $newFolderName" else "Failed to create folder"
-                    newFolderName = ""; StorageScanner.invalidateCache(); refreshTrigger++; showNewFolderDialog = false
-                }) { Text("Create") }
-            },
-            dismissButton = { TextButton(onClick = { showNewFolderDialog = false }) { Text("Cancel") } }
-        )
-    }
-
-    if (showBatchRenameDialog) {
-        AlertDialog(
-            containerColor = dialogContainer,
-            onDismissRequest = { showBatchRenameDialog = false },
-            title = { Text("Batch Rename Prefix") },
-            text = { OutlinedTextField(value = batchPrefix, onValueChange = { batchPrefix = it }, singleLine = true) },
-            confirmButton = {
-                TextButton(onClick = {
-                    val count = FileOps.batchRenamePrefix(currentDir(), batchPrefix)
-                    statusMessage = "Renamed $count files"
-                    StorageScanner.invalidateCache(); refreshTrigger++; showBatchRenameDialog = false
-                }) { Text("Apply") }
-            },
-            dismissButton = { TextButton(onClick = { showBatchRenameDialog = false }) { Text("Cancel") } }
-        )
-    }
-
-    // Preferences / Settings Dialog
-    if (showSettingsDialog) {
-        var exportPathDraft by remember(settings.apkExportPath) { mutableStateOf(settings.apkExportPath) }
-        var patternDraft by remember(settings.apkNamePattern) { mutableStateOf(settings.apkNamePattern) }
-
-        AlertDialog(
-            containerColor = dialogContainer,
-            onDismissRequest = { showSettingsDialog = false },
-            title = { Text("Preferences / Settings") },
-            text = {
-                LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    item {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text("Dark Theme", modifier = Modifier.weight(1f))
-                            Switch(checked = settings.darkTheme, onCheckedChange = { settings = settings.copy(darkTheme = it) })
-                        }
-                    }
-                    item {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text("Green Folder Storage Bar", modifier = Modifier.weight(1f))
-                            Switch(checked = settings.showGreenStorageBar, onCheckedChange = { settings = settings.copy(showGreenStorageBar = it) })
-                        }
-                    }
-                    item {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text("Show Hidden Files", modifier = Modifier.weight(1f))
-                            Switch(checked = settings.showHiddenFiles, onCheckedChange = { settings = settings.copy(showHiddenFiles = it) })
-                        }
-                    }
-                    item {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text("Backup .bak on Save", modifier = Modifier.weight(1f))
-                            Switch(checked = settings.createBackupOnSave, onCheckedChange = { settings = settings.copy(createBackupOnSave = it) })
-                        }
-                    }
-                    item {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text("Auto-Sign APK Option", modifier = Modifier.weight(1f))
-                            Switch(checked = settings.autoSignApk, onCheckedChange = { settings = settings.copy(autoSignApk = it) })
-                        }
-                    }
-                    item {
+            AlertDialog(
+                containerColor = dialogContainer,
+                onDismissRequest = { showSmaliDialog = false },
+                title = { Text("Smali Instructions") },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedTextField(
-                            value = exportPathDraft,
-                            onValueChange = { exportPathDraft = it },
-                            label = { Text("APK Export Path") },
-                            maxLines = 2,
-                            trailingIcon = {
-                                if (exportPathDraft.isNotEmpty()) {
-                                    IconButton(onClick = { exportPathDraft = "" }) {
-                                        Icon(Icons.Default.Clear, contentDescription = "Clear path")
-                                    }
-                                }
-                            },
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                    }
-                    item {
-                        OutlinedTextField(
-                            value = patternDraft,
-                            onValueChange = { patternDraft = it },
-                            label = { Text("APK Name Pattern ({A}_{V})") },
+                            value = query,
+                            onValueChange = { query = it },
+                            placeholder = { Text("Search opcode (e.g. invoke, const)") },
                             singleLine = true,
                             modifier = Modifier.fillMaxWidth()
                         )
-                        val previewName = patternDraft
-                            .replace("{A}", "TradeLock")
-                            .replace("{P}", "com.tradelock")
-                            .replace("{V}", "1.0")
-                            .replace("{C}", "1")
-                            .ifBlank { "TradeLock_1.0" }
-                        Text(
-                            "Preview: $previewName.apk",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.padding(top = 4.dp)
-                        )
+                        LazyColumn(modifier = Modifier.height(300.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            items(filtered) { item ->
+                                Surface(
+                                    color = colorScheme.surfaceContainer,
+                                    tonalElevation = 2.dp,
+                                    shape = RoundedCornerShape(6.dp),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Column(modifier = Modifier.padding(8.dp)) {
+                                        Text("${item.opcode}  •  ${item.category}", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.bodyMedium)
+                                        Text(item.syntax, fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.labelSmall)
+                                        Text(item.example, fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.labelSmall, color = colorScheme.primary)
+                                        Text(item.description, style = MaterialTheme.typography.bodySmall)
+                                    }
+                                }
+                            }
+                        }
                     }
+                },
+                confirmButton = { TextButton(onClick = { showSmaliDialog = false }) { Text("Close") } }
+            )
+        }
+
+        // Deep APK / Archive Inspector Dialog
+        apkReport?.let { (file, report) ->
+            AlertDialog(
+                containerColor = dialogContainer,
+                onDismissRequest = { apkReport = null },
+                title = { Text("Inspect: ${file.name}") },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(
+                            "Entries: ${report.entryCount}  |  DEX: ${report.dexCount}\n" +
+                                "Manifest: ${if (report.hasManifest) "YES" else "NO"}  |  " +
+                                "resources.arsc: ${if (report.hasResourcesArsc) "YES" else "NO"}  |  " +
+                                "Signed (META-INF): ${if (report.hasSignatureMetaInf) "YES" else "NO"}",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontFamily = FontFamily.Monospace
+                        )
+                        HorizontalDivider()
+                        LazyColumn(modifier = Modifier.height(240.dp)) {
+                            items(report.topEntries) { line ->
+                                Text(line, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(vertical = 2.dp))
+                            }
+                        }
+                    }
+                },
+                confirmButton = { TextButton(onClick = { apkReport = null }) { Text("Close") } }
+            )
+        }
+
+        // Hash Result Dialog
+        hashResult?.let { (name, hashes) ->
+            AlertDialog(
+                containerColor = dialogContainer,
+                onDismissRequest = { hashResult = null },
+                title = { Text("Hashes: $name") },
+                text = { Text(hashes, style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace) },
+                confirmButton = { TextButton(onClick = { hashResult = null }) { Text("OK") } }
+            )
+        }
+
+        // Rename / New Folder / Batch Rename Dialogs
+        renameTarget?.let { target ->
+            AlertDialog(
+                containerColor = dialogContainer,
+                onDismissRequest = { renameTarget = null },
+                title = { Text("Rename") },
+                text = { OutlinedTextField(value = renameInput, onValueChange = { renameInput = it }, singleLine = true) },
+                confirmButton = {
+                    TextButton(onClick = {
+                        val ok = FileOps.renameItem(target, renameInput)
+                        statusMessage = if (ok) "Renamed to $renameInput" else "Rename failed"
+                        StorageScanner.invalidateCache(); refreshTrigger++; renameTarget = null
+                    }) { Text("Rename") }
+                },
+                dismissButton = { TextButton(onClick = { renameTarget = null }) { Text("Cancel") } }
+            )
+        }
+
+        if (showNewFolderDialog) {
+            AlertDialog(
+                containerColor = dialogContainer,
+                onDismissRequest = { showNewFolderDialog = false },
+                title = { Text("New Folder") },
+                text = { OutlinedTextField(value = newFolderName, onValueChange = { newFolderName = it }, singleLine = true) },
+                confirmButton = {
+                    TextButton(onClick = {
+                        val ok = FileOps.createFolder(currentDir(), newFolderName)
+                        statusMessage = if (ok) "Created $newFolderName" else "Failed to create folder"
+                        newFolderName = ""; StorageScanner.invalidateCache(); refreshTrigger++; showNewFolderDialog = false
+                    }) { Text("Create") }
+                },
+                dismissButton = { TextButton(onClick = { showNewFolderDialog = false }) { Text("Cancel") } }
+            )
+        }
+
+        if (showBatchRenameDialog) {
+            AlertDialog(
+                containerColor = dialogContainer,
+                onDismissRequest = { showBatchRenameDialog = false },
+                title = { Text("Batch Rename Prefix") },
+                text = { OutlinedTextField(value = batchPrefix, onValueChange = { batchPrefix = it }, singleLine = true) },
+                confirmButton = {
+                    TextButton(onClick = {
+                        val count = FileOps.batchRenamePrefix(currentDir(), batchPrefix)
+                        statusMessage = "Renamed $count files"
+                        StorageScanner.invalidateCache(); refreshTrigger++; showBatchRenameDialog = false
+                    }) { Text("Apply") }
+                },
+                dismissButton = { TextButton(onClick = { showBatchRenameDialog = false }) { Text("Cancel") } }
+            )
+        }
+
+        // Preferences / Settings Dialog
+        if (showSettingsDialog) {
+            var exportPathDraft by remember(settings.apkExportPath) { mutableStateOf(settings.apkExportPath) }
+            var patternDraft by remember(settings.apkNamePattern) { mutableStateOf(settings.apkNamePattern) }
+
+            AlertDialog(
+                containerColor = dialogContainer,
+                onDismissRequest = { showSettingsDialog = false },
+                title = { Text("Preferences / Settings") },
+                text = {
+                    LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        item {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text("Dark Theme", modifier = Modifier.weight(1f))
+                                Switch(checked = settings.darkTheme, onCheckedChange = { settings = settings.copy(darkTheme = it) })
+                            }
+                        }
+                        item {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text("Green Folder Storage Bar", modifier = Modifier.weight(1f))
+                                Switch(checked = settings.showGreenStorageBar, onCheckedChange = { settings = settings.copy(showGreenStorageBar = it) })
+                            }
+                        }
+                        item {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text("Show Hidden Files", modifier = Modifier.weight(1f))
+                                Switch(checked = settings.showHiddenFiles, onCheckedChange = { settings = settings.copy(showHiddenFiles = it) })
+                            }
+                        }
+                        item {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text("Backup .bak on Save", modifier = Modifier.weight(1f))
+                                Switch(checked = settings.createBackupOnSave, onCheckedChange = { settings = settings.copy(createBackupOnSave = it) })
+                            }
+                        }
+                        item {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text("Auto-Sign APK Option", modifier = Modifier.weight(1f))
+                                Switch(checked = settings.autoSignApk, onCheckedChange = { settings = settings.copy(autoSignApk = it) })
+                            }
+                        }
+                        item {
+                            OutlinedTextField(
+                                value = exportPathDraft,
+                                onValueChange = { exportPathDraft = it },
+                                label = { Text("APK Export Path") },
+                                maxLines = 2,
+                                trailingIcon = {
+                                    if (exportPathDraft.isNotEmpty()) {
+                                        IconButton(onClick = { exportPathDraft = "" }) {
+                                            Icon(Icons.Default.Clear, contentDescription = "Clear path")
+                                        }
+                                    }
+                                },
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
+                        item {
+                            OutlinedTextField(
+                                value = patternDraft,
+                                onValueChange = { patternDraft = it },
+                                label = { Text("APK Name Pattern ({A}_{V})") },
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            val previewName = patternDraft
+                                .replace("{A}", "TradeLock")
+                                .replace("{P}", "com.tradelock")
+                                .replace("{V}", "1.0")
+                                .replace("{C}", "1")
+                                .ifBlank { "TradeLock_1.0" }
+                            Text(
+                                "Preview: $previewName.apk",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = colorScheme.primary,
+                                modifier = Modifier.padding(top = 4.dp)
+                            )
+                        }
+                    }
+                },
+                confirmButton = {
+                    TextButton(onClick = {
+                        settings = settings.copy(
+                            apkExportPath = exportPathDraft.ifBlank { settings.apkExportPath },
+                            apkNamePattern = patternDraft.ifBlank { "{A}_{V}" }
+                        )
+                        showSettingsDialog = false
+                    }) { Text("Save") }
                 }
-            },
-            confirmButton = {
-                TextButton(onClick = {
-                    settings = settings.copy(
-                        apkExportPath = exportPathDraft.ifBlank { settings.apkExportPath },
-                        apkNamePattern = patternDraft.ifBlank { "{A}_{V}" }
-                    )
-                    showSettingsDialog = false
-                }) { Text("Save") }
-            }
-        )
+            )
+        }
     }
 }
 
@@ -1723,12 +1727,27 @@ private fun ExtractApkDialog(
         }
     }
 
-    val scheme = if (darkTheme) darkColorScheme(primary = Color(0xFF66BB6A), surface = Color(0xFF161A1E), background = Color(0xFF101316))
-    else lightColorScheme(primary = Color(0xFF2E7D32))
+    val scheme = if (darkTheme) {
+        darkColorScheme(
+            primary = Color(0xFF66BB6A),
+            secondaryContainer = Color(0xFF1B5E20),
+            surface = Color(0xFF161A1E),
+            onSurface = Color(0xFFE6EDF3),
+            background = Color(0xFF101316),
+            onBackground = Color(0xFFE6EDF3),
+            surfaceContainerHigh = Color(0xFF232930)
+        )
+    } else {
+        lightColorScheme(
+            primary = Color(0xFF2E7D32),
+            secondaryContainer = Color(0xFFC8E6C9),
+            surfaceContainerHigh = Color(0xFFF3F6F4)
+        )
+    }
 
     MaterialTheme(colorScheme = scheme) {
         Dialog(onDismissRequest = onDismiss, properties = dialogProps) {
-            Surface(color = MaterialTheme.colorScheme.background, modifier = Modifier.fillMaxSize()) {
+            Surface(color = scheme.background, modifier = Modifier.fillMaxSize()) {
                 Column(modifier = Modifier.fillMaxSize()) {
                     TopAppBar(
                         title = {
@@ -1741,7 +1760,7 @@ private fun ExtractApkDialog(
                                     modifier = Modifier.fillMaxWidth()
                                 )
                             } else {
-                                Text("Extract APK")
+                                Text("Extract APK", maxLines = 1, softWrap = false)
                             }
                         },
                         navigationIcon = {
@@ -1758,30 +1777,32 @@ private fun ExtractApkDialog(
                                 DropdownMenu(
                                     expanded = overflowOpen,
                                     onDismissRequest = { overflowOpen = false },
-                                    containerColor = dialogContainer
+                                    containerColor = scheme.surfaceContainerHigh
                                 ) {
-                                    DropdownMenuItem(
-                                        text = { Text("Sort (${apkSort.label})") },
-                                        onClick = {
-                                            apkSort = when (apkSort) {
-                                                ApkSortMode.NAME -> ApkSortMode.SIZE
-                                                ApkSortMode.SIZE -> ApkSortMode.PACKAGE
-                                                ApkSortMode.PACKAGE -> ApkSortMode.NAME
+                                    CompositionLocalProvider(LocalContentColor provides scheme.onSurface) {
+                                        DropdownMenuItem(
+                                            text = { Text("Sort (${apkSort.label})", color = scheme.onSurface) },
+                                            onClick = {
+                                                apkSort = when (apkSort) {
+                                                    ApkSortMode.NAME -> ApkSortMode.SIZE
+                                                    ApkSortMode.SIZE -> ApkSortMode.PACKAGE
+                                                    ApkSortMode.PACKAGE -> ApkSortMode.NAME
+                                                }
+                                                overflowOpen = false
                                             }
-                                            overflowOpen = false
-                                        }
-                                    )
-                                    DropdownMenuItem(
-                                        text = { Text("Select all") },
-                                        onClick = {
-                                            selectedPackages = filteredApps.map { it.packageName }.toSet()
-                                            overflowOpen = false
-                                        }
-                                    )
-                                    DropdownMenuItem(
-                                        text = { Text("Preferences") },
-                                        onClick = { overflowOpen = false; prefsOpen = true }
-                                    )
+                                        )
+                                        DropdownMenuItem(
+                                            text = { Text("Select all", color = scheme.onSurface) },
+                                            onClick = {
+                                                selectedPackages = filteredApps.map { it.packageName }.toSet()
+                                                overflowOpen = false
+                                            }
+                                        )
+                                        DropdownMenuItem(
+                                            text = { Text("Preferences", color = scheme.onSurface) },
+                                            onClick = { overflowOpen = false; prefsOpen = true }
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -1793,7 +1814,7 @@ private fun ExtractApkDialog(
                     }
 
                     if (selectedPackages.isNotEmpty()) {
-                        Surface(color = MaterialTheme.colorScheme.secondaryContainer) {
+                        Surface(color = scheme.secondaryContainer) {
                             Row(
                                 modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
                                 verticalAlignment = Alignment.CenterVertically,
@@ -1823,7 +1844,7 @@ private fun ExtractApkDialog(
                             items(filteredApps, key = { it.packageName }) { app ->
                                 val checked = app.packageName in selectedPackages
                                 Surface(
-                                    color = MaterialTheme.colorScheme.surface,
+                                    color = scheme.surface,
                                     tonalElevation = 1.dp,
                                     shape = RoundedCornerShape(8.dp),
                                     modifier = Modifier
@@ -1870,48 +1891,48 @@ private fun ExtractApkDialog(
                 }
             }
         }
-    }
 
-    if (prefsOpen) {
-        AlertDialog(
-            containerColor = dialogContainer,
-            onDismissRequest = { prefsOpen = false },
-            title = { Text("Preferences") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(
-                        value = exportPath,
-                        onValueChange = { exportPath = it },
-                        label = { Text("APK storage path") },
-                        maxLines = 2,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    OutlinedTextField(
-                        value = namePattern,
-                        onValueChange = { namePattern = it },
-                        label = { Text("Name pattern") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    Text(
-                        "{A} Application name\n{P} Package name\n{V} Version name\n{C} Version code",
-                        style = MaterialTheme.typography.labelSmall,
-                        fontFamily = FontFamily.Monospace
-                    )
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = {
-                    val cleanPath = exportPath.ifBlank { "/storage/emulated/0/VisualFileManager/apks" }
-                    val cleanPattern = namePattern.ifBlank { "{A}_{V}" }
-                    exportPath = cleanPath
-                    namePattern = cleanPattern
-                    onSavePreferences(cleanPath, cleanPattern)
-                    prefsOpen = false
-                }) { Text("OK") }
-            },
-            dismissButton = { TextButton(onClick = { prefsOpen = false }) { Text("CANCEL") } }
-        )
+        if (prefsOpen) {
+            AlertDialog(
+                containerColor = dialogContainer,
+                onDismissRequest = { prefsOpen = false },
+                title = { Text("Preferences") },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(
+                            value = exportPath,
+                            onValueChange = { exportPath = it },
+                            label = { Text("APK storage path") },
+                            maxLines = 2,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        OutlinedTextField(
+                            value = namePattern,
+                            onValueChange = { namePattern = it },
+                            label = { Text("Name pattern") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        Text(
+                            "{A} Application name\n{P} Package name\n{V} Version name\n{C} Version code",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontFamily = FontFamily.Monospace
+                        )
+                    }
+                },
+                confirmButton = {
+                    TextButton(onClick = {
+                        val cleanPath = exportPath.ifBlank { "/storage/emulated/0/VisualFileManager/apks" }
+                        val cleanPattern = namePattern.ifBlank { "{A}_{V}" }
+                        exportPath = cleanPath
+                        namePattern = cleanPattern
+                        onSavePreferences(cleanPath, cleanPattern)
+                        prefsOpen = false
+                    }) { Text("OK") }
+                },
+                dismissButton = { TextButton(onClick = { prefsOpen = false }) { Text("CANCEL") } }
+            )
+        }
     }
 }
 
