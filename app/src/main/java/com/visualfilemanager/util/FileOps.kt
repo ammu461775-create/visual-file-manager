@@ -37,7 +37,33 @@ data class InstalledApkInfo(
     val icon: Drawable?
 )
 
+data class FileTypeMeta(
+    val badge: String,
+    val label: String,
+    val category: String
+)
+
 object FileOps {
+
+    fun fileTypeInfo(file: File): FileTypeMeta {
+        if (file.isDirectory) return FileTypeMeta("DIR", "Folder", "Folder")
+        return when (file.extension.lowercase()) {
+            "jpg", "jpeg", "png", "webp", "gif", "bmp", "heic" -> FileTypeMeta("IMG", "Image", "Images")
+            "mp4", "mkv", "avi", "mov", "webm", "3gp" -> FileTypeMeta("VID", "Video", "Videos")
+            "mp3", "wav", "m4a", "aac", "ogg", "flac" -> FileTypeMeta("AUD", "Audio", "Audio")
+            "apk", "apks", "xapk" -> FileTypeMeta("APK", "Android App", "APKs")
+            "pdf" -> FileTypeMeta("PDF", "PDF Doc", "Documents")
+            "doc", "docx", "rtf", "odt" -> FileTypeMeta("DOC", "Document", "Documents")
+            "xls", "xlsx", "csv" -> FileTypeMeta("XLS", "Spreadsheet", "Documents")
+            "ppt", "pptx" -> FileTypeMeta("PPT", "Presentation", "Documents")
+            "txt", "md", "log", "json", "xml", "kt", "java", "py", "js", "html" -> FileTypeMeta("TXT", "Text/Code", "Documents")
+            "zip", "rar", "7z", "tar", "gz", "jar", "obb" -> FileTypeMeta("ZIP", "Archive", "Archives")
+            else -> {
+                val ext = file.extension.uppercase().take(4).ifBlank { "FILE" }
+                FileTypeMeta(ext, "File", "Other")
+            }
+        }
+    }
 
     fun copyItem(src: File, destDir: File): Boolean {
         if (!src.exists() || !destDir.isDirectory) return false
