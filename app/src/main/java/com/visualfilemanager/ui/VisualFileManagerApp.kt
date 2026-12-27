@@ -6,9 +6,11 @@ import android.os.Build
 import android.provider.Settings
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
@@ -26,6 +28,7 @@ import androidx.compose.ui.unit.dp
 import com.visualfilemanager.model.FileEntry
 import com.visualfilemanager.model.ManagerSettings
 import com.visualfilemanager.model.PaneMode
+import com.visualfilemanager.util.ApkInspectionReport
 import com.visualfilemanager.util.FileOps
 import com.visualfilemanager.util.SortMode
 import com.visualfilemanager.util.StorageScanner
@@ -44,12 +47,16 @@ fun VisualFileManagerApp() {
     var sortMode by remember { mutableStateOf(SortMode.NAME_ASC) }
     var showSortMenu by remember { mutableStateOf(false) }
 
+    // Multi-select state
+    var multiSelectMode by remember { mutableStateOf(false) }
+    var selectedPaths by remember { mutableStateOf(setOf<String>()) }
+
     var showMenuSheet by remember { mutableStateOf(false) }
     var showSettingsDialog by remember { mutableStateOf(false) }
     var selectedEntry by remember { mutableStateOf<FileEntry?>(null) }
     var editorFile by remember { mutableStateOf<File?>(null) }
     var editorText by remember { mutableStateOf("") }
-    var archiveEntries by remember { mutableStateOf<Pair<File, List<String>>?>(null) }
+    var apkReport by remember { mutableStateOf<Pair<File, ApkInspectionReport>?>(null) }
     var hashResult by remember { mutableStateOf<Pair<String, String>?>(null) }
     var renameTarget by remember { mutableStateOf<File?>(null) }
     var renameInput by remember { mutableStateOf("") }
@@ -59,6 +66,17 @@ fun VisualFileManagerApp() {
     var batchPrefix by remember { mutableStateOf("VFM_") }
     var statusMessage by remember { mutableStateOf("Ready - All MT tools active") }
     var currentTab by remember { mutableIntStateOf(0) } // 0 = Files, 1 = Storage
+
+    val bookmarks = remember(settings.defaultStorageRoot) {
+        val root = settings.defaultStorageRoot
+        listOf(
+            "Root" to root,
+            "Download" to "$root/Download",
+            "DCIM" to "$root/DCIM",
+            "Documents" to "$root/Documents",
+            "Android" to "$root/Android"
+        )
+    }
 
     val leftItems = remember(leftPath, settings.showHiddenFiles, refreshTrigger, searchQuery, sortMode) {
         StorageScanner.scanDirectory(File(leftPath), settings.showHiddenFiles, sortMode)
@@ -71,6 +89,29 @@ fun VisualFileManagerApp() {
 
     fun currentDir(): File = File(if (activePane == 0) leftPath else rightPath)
     fun oppositeDir(): File = File(if (activePane == 0) rightPath else leftPath)
+
+    fun toggleSelection(path: String) {
+        selectedPaths = if (path in selectedPaths) {
+            selectedPaths - path
+        } else {
+            selectedPaths + path
+        }
+    }
+
+    fun clearSelection() {
+        selectedPaths = emptySet()
+        multiSelectMode = false
+    }
+
+    fun jumpToBookmark(path: String) {
+        val target = File(path)
+        if (!target.exists() || !target.isDirectory) {
+            statusMessage = "Folder not found: ${target.name}"
+            return
+        }
+        if (activePane == 0) leftPath = path else rightPath = path
+        statusMessage = "Opened ${target.name}"
+    }
 
     Scaffold(
         topBar = {
@@ -89,6 +130,20 @@ fun VisualFileManagerApp() {
                 },
                 actions = {
                     if (currentTab == 0) {
+                        IconButton(
+                            onClick = {
+                                if (multiSelectMode) {
+                                    clearSelection()
+                                } else {
+                                    multiSelectMode = true
+                                }
+                            }
+                        ) {
+                            Icon(
+                                if (multiSelectMode) Icons.Default.Close else Icons.Default.CheckBox,
+                                contentDescription = "Multi-select"
+                            )
+                        }
                         IconButton(onClick = { showNewFolderDialog = true }) {
                             Icon(Icons.Default.CreateNewFolder, contentDescription = "New Folder")
                         }
@@ -112,6 +167,62 @@ fun VisualFileManagerApp() {
         },
         bottomBar = {
             Column(modifier = Modifier.fillMaxWidth()) {
+                if (currentTab == 0 && multiSelectMode && selectedPaths.isNotEmpty()) {
+                    Surface(tonalElevation = 4.dp, color = MaterialTheme.colorScheme.secondaryContainer) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 8.dp, vertical = 4.dp),
+                            horizontalArrangement = Arrangement.SpaceEvenly,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                "${selectedPaths.size}",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold
+                            )
+                            TextButton(
+                                onClick = {
+                                    val dest = oppositeDir()
+                                    val okCount = selectedPaths.count { FileOps.copyItem(File(it), dest) }
+                                    statusMessage = "Copied $okCount/${selectedPaths.size} to ${dest.name}"
+                                    StorageScanner.invalidateCache()
+                                    refreshTrigger++
+                                    clearSelection()
+                                }
+                            ) { Text("Copy") }
+                            TextButton(
+                                onClick = {
+                                    val dest = oppositeDir()
+                                    val okCount = selectedPaths.count { FileOps.moveItem(File(it), dest) }
+                                    statusMessage = "Moved $okCount/${selectedPaths.size} to ${dest.name}"
+                                    StorageScanner.invalidateCache()
+                                    refreshTrigger++
+                                    clearSelection()
+                                }
+                            ) { Text("Move") }
+                            TextButton(
+                                onClick = {
+                                    val destZip = File(oppositeDir(), "archive_${System.currentTimeMillis()}.zip")
+                                    val ok = FileOps.zipItems(selectedPaths.map { File(it) }, destZip)
+                                    statusMessage = if (ok) "Zipped to ${destZip.name}" else "ZIP failed"
+                                    StorageScanner.invalidateCache()
+                                    refreshTrigger++
+                                    clearSelection()
+                                }
+                            ) { Text("ZIP") }
+                            TextButton(
+                                onClick = {
+                                    val okCount = selectedPaths.count { FileOps.deleteItem(File(it)) }
+                                    statusMessage = "Deleted $okCount/${selectedPaths.size}"
+                                    StorageScanner.invalidateCache()
+                                    refreshTrigger++
+                                    clearSelection()
+                                }
+                            ) { Text("Delete", color = MaterialTheme.colorScheme.error) }
+                        }
+                    }
+                }
                 Surface(tonalElevation = 2.dp) {
                     Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp)) {
                         Text(statusMessage, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -150,6 +261,7 @@ fun VisualFileManagerApp() {
             }
         } else {
             Column(modifier = Modifier.fillMaxSize().padding(padding)) {
+                // Control Row (Single / Dual / Sort / All Files / Search)
                 Row(
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp),
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -205,12 +317,31 @@ fun VisualFileManagerApp() {
                     )
                 }
 
+                // Bookmarks / Quick Jump Bar
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState())
+                        .padding(horizontal = 8.dp, vertical = 2.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    bookmarks.forEach { (label, path) ->
+                        AssistChip(
+                            onClick = { jumpToBookmark(path) },
+                            label = { Text(label) }
+                        )
+                    }
+                }
+
                 if (settings.paneMode == PaneMode.SINGLE) {
                     FilePane(
                         title = if (activePane == 0) "Pane 1" else "Pane 2",
                         currentPath = if (activePane == 0) leftPath else rightPath,
                         items = if (activePane == 0) leftItems else rightItems,
                         showGreenBar = settings.showGreenStorageBar,
+                        multiSelectMode = multiSelectMode,
+                        selectedPaths = selectedPaths,
+                        onToggleSelect = { toggleSelection(it) },
                         onNavigate = { newPath -> if (activePane == 0) leftPath = newPath else rightPath = newPath },
                         onAction = { entry -> selectedEntry = entry },
                         modifier = Modifier.fillMaxSize()
@@ -222,6 +353,9 @@ fun VisualFileManagerApp() {
                             currentPath = leftPath,
                             items = leftItems,
                             showGreenBar = settings.showGreenStorageBar,
+                            multiSelectMode = multiSelectMode,
+                            selectedPaths = selectedPaths,
+                            onToggleSelect = { activePane = 0; toggleSelection(it) },
                             onNavigate = { leftPath = it; activePane = 0 },
                             onAction = { entry -> activePane = 0; selectedEntry = entry },
                             modifier = Modifier.weight(settings.dualSplitRatio).fillMaxHeight()
@@ -232,6 +366,9 @@ fun VisualFileManagerApp() {
                             currentPath = rightPath,
                             items = rightItems,
                             showGreenBar = settings.showGreenStorageBar,
+                            multiSelectMode = multiSelectMode,
+                            selectedPaths = selectedPaths,
+                            onToggleSelect = { activePane = 1; toggleSelection(it) },
                             onNavigate = { rightPath = it; activePane = 1 },
                             onAction = { entry -> activePane = 1; selectedEntry = entry },
                             modifier = Modifier.weight((1f - settings.dualSplitRatio).coerceAtLeast(0.25f)).fillMaxHeight()
@@ -242,7 +379,7 @@ fun VisualFileManagerApp() {
         }
     }
 
-    // File Action Sheet (Copy, Move, Rename, Delete, Edit, Inspect APK/ZIP, Hash)
+    // File Action Sheet (Copy, Move, Rename, ZIP, Delete, Edit, Inspect APK/ZIP, Hash)
     selectedEntry?.let { entry ->
         val file = entry.file
         val isArchive = file.extension.lowercase() in listOf("apk", "zip", "jar", "obb")
@@ -268,6 +405,14 @@ fun VisualFileManagerApp() {
                     refreshTrigger++
                     selectedEntry = null
                 }
+                MenuActionRow("Zip to other pane (${oppositeDir().name})") {
+                    val destZip = File(oppositeDir(), "${file.nameWithoutExtension}.zip")
+                    val ok = FileOps.zipItems(listOf(file), destZip)
+                    statusMessage = if (ok) "Zipped to ${destZip.name}" else "ZIP failed"
+                    StorageScanner.invalidateCache()
+                    refreshTrigger++
+                    selectedEntry = null
+                }
                 MenuActionRow("Rename") {
                     renameTarget = file
                     renameInput = file.name
@@ -280,8 +425,8 @@ fun VisualFileManagerApp() {
                         selectedEntry = null
                     }
                     if (isArchive) {
-                        MenuActionRow("Inspect APK / ZIP Contents") {
-                            archiveEntries = file to FileOps.listArchiveEntries(file)
+                        MenuActionRow("Deep Inspect APK / ZIP") {
+                            apkReport = file to FileOps.inspectApkOrZip(file)
                             selectedEntry = null
                         }
                         MenuActionRow("Extract Archive to Other Pane") {
@@ -330,6 +475,12 @@ fun VisualFileManagerApp() {
                     showMenuSheet = false
                     showBatchRenameDialog = true
                 }
+                MenuActionRow("Toggle Multi-Select Mode") {
+                    currentTab = 0
+                    multiSelectMode = !multiSelectMode
+                    if (!multiSelectMode) selectedPaths = emptySet()
+                    showMenuSheet = false
+                }
                 MenuActionRow("Refresh Storage View") {
                     StorageScanner.invalidateCache()
                     refreshTrigger++
@@ -372,20 +523,35 @@ fun VisualFileManagerApp() {
         )
     }
 
-    // Archive / APK Viewer Dialog
-    archiveEntries?.let { (file, list) ->
+    // Deep APK / Archive Inspector Dialog
+    apkReport?.let { (file, report) ->
         AlertDialog(
-            onDismissRequest = { archiveEntries = null },
-            title = { Text("Archive: ${file.name}") },
+            onDismissRequest = { apkReport = null },
+            title = { Text("Inspect: ${file.name}") },
             text = {
-                LazyColumn(modifier = Modifier.height(300.dp)) {
-                    items(list) { line ->
-                        Text(line, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(vertical = 2.dp))
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        "Entries: ${report.entryCount}  |  DEX: ${report.dexCount}\n" +
+                            "Manifest: ${if (report.hasManifest) "YES" else "NO"}  |  " +
+                            "resources.arsc: ${if (report.hasResourcesArsc) "YES" else "NO"}  |  " +
+                            "Signed (META-INF): ${if (report.hasSignatureMetaInf) "YES" else "NO"}",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontFamily = FontFamily.Monospace
+                    )
+                    HorizontalDivider()
+                    LazyColumn(modifier = Modifier.height(240.dp)) {
+                        items(report.topEntries) { line ->
+                            Text(
+                                line,
+                                style = MaterialTheme.typography.bodySmall,
+                                modifier = Modifier.padding(vertical = 2.dp)
+                            )
+                        }
                     }
                 }
             },
             confirmButton = {
-                TextButton(onClick = { archiveEntries = null }) { Text("Close") }
+                TextButton(onClick = { apkReport = null }) { Text("Close") }
             }
         )
     }
@@ -519,6 +685,9 @@ private fun FilePane(
     currentPath: String,
     items: List<FileEntry>,
     showGreenBar: Boolean,
+    multiSelectMode: Boolean,
+    selectedPaths: Set<String>,
+    onToggleSelect: (String) -> Unit,
     onNavigate: (String) -> Unit,
     onAction: (FileEntry) -> Unit,
     modifier: Modifier = Modifier
@@ -536,16 +705,26 @@ private fun FilePane(
         LazyColumn(verticalArrangement = Arrangement.spacedBy(4.dp)) {
             items(items, key = { it.file.absolutePath }) { entry ->
                 val fillFraction = (entry.percentOfParent / 100f).coerceIn(0f, 1f)
+                val isSelected = entry.file.absolutePath in selectedPaths
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(6.dp))
-                        .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f))
+                        .background(
+                            if (isSelected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f)
+                            else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
+                        )
                         .clickable {
-                            if (entry.isDirectory) onNavigate(entry.file.absolutePath) else onAction(entry)
+                            if (multiSelectMode) {
+                                onToggleSelect(entry.file.absolutePath)
+                            } else if (entry.isDirectory) {
+                                onNavigate(entry.file.absolutePath)
+                            } else {
+                                onAction(entry)
+                            }
                         }
                 ) {
-                    if (entry.isDirectory && showGreenBar && fillFraction > 0f) {
+                    if (entry.isDirectory && showGreenBar && fillFraction > 0f && !isSelected) {
                         Row(modifier = Modifier.matchParentSize()) {
                             Box(
                                 modifier = Modifier
@@ -559,6 +738,14 @@ private fun FilePane(
                         modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 7.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
+                        if (multiSelectMode) {
+                            Checkbox(
+                                checked = isSelected,
+                                onCheckedChange = { onToggleSelect(entry.file.absolutePath) },
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Spacer(Modifier.width(6.dp))
+                        }
                         Icon(
                             imageVector = if (entry.isDirectory) Icons.Default.Folder else Icons.Default.InsertDriveFile,
                             contentDescription = null,
@@ -574,7 +761,7 @@ private fun FilePane(
                                 color = if (entry.isDirectory) Color(0xFF1B5E20) else MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
-                        if (entry.isDirectory) {
+                        if (entry.isDirectory && !multiSelectMode) {
                             IconButton(onClick = { onAction(entry) }, modifier = Modifier.size(28.dp)) {
                                 Icon(Icons.Default.MoreVert, contentDescription = "Folder Options", modifier = Modifier.size(16.dp))
                             }
