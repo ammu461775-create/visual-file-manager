@@ -55,6 +55,7 @@ fun VisualFileManagerApp() {
     var showBatchRenameDialog by remember { mutableStateOf(false) }
     var batchPrefix by remember { mutableStateOf("VFM_") }
     var statusMessage by remember { mutableStateOf("Ready - All MT tools active") }
+    var currentTab by remember { mutableIntStateOf(0) } // 0 = Files, 1 = Storage
 
     val leftItems = remember(leftPath, settings.showHiddenFiles, refreshTrigger, searchQuery) {
         StorageScanner.scanDirectory(File(leftPath), settings.showHiddenFiles)
@@ -71,26 +72,34 @@ fun VisualFileManagerApp() {
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("Visual File Manager", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                title = {
+                    Text(
+                        if (currentTab == 0) "Visual File Manager" else "Manage Storage",
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                },
                 navigationIcon = {
                     IconButton(onClick = { showMenuSheet = true }) {
                         Icon(Icons.Default.Menu, contentDescription = "MT Menu")
                     }
                 },
                 actions = {
-                    IconButton(onClick = { showNewFolderDialog = true }) {
-                        Icon(Icons.Default.CreateNewFolder, contentDescription = "New Folder")
-                    }
-                    IconButton(
-                        onClick = {
-                            val next = if (settings.paneMode == PaneMode.DUAL) PaneMode.SINGLE else PaneMode.DUAL
-                            settings = settings.copy(paneMode = next)
+                    if (currentTab == 0) {
+                        IconButton(onClick = { showNewFolderDialog = true }) {
+                            Icon(Icons.Default.CreateNewFolder, contentDescription = "New Folder")
                         }
-                    ) {
-                        Icon(
-                            if (settings.paneMode == PaneMode.DUAL) Icons.Default.ViewStream else Icons.Default.VerticalSplit,
-                            contentDescription = "Toggle Single/Dual Pane"
-                        )
+                        IconButton(
+                            onClick = {
+                                val next = if (settings.paneMode == PaneMode.DUAL) PaneMode.SINGLE else PaneMode.DUAL
+                                settings = settings.copy(paneMode = next)
+                            }
+                        ) {
+                            Icon(
+                                if (settings.paneMode == PaneMode.DUAL) Icons.Default.ViewStream else Icons.Default.VerticalSplit,
+                                contentDescription = "Toggle Single/Dual Pane"
+                            )
+                        }
                     }
                     IconButton(onClick = { showSettingsDialog = true }) {
                         Icon(Icons.Default.Settings, contentDescription = "Settings")
@@ -99,90 +108,112 @@ fun VisualFileManagerApp() {
             )
         },
         bottomBar = {
-            Surface(tonalElevation = 2.dp) {
-                Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp)) {
-                    Text(statusMessage, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    if (settings.paneMode == PaneMode.DUAL) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text("Split:", style = MaterialTheme.typography.labelSmall)
-                            Slider(
-                                value = settings.dualSplitRatio,
-                                onValueChange = { settings = settings.copy(dualSplitRatio = it.coerceIn(0.25f, 0.75f)) },
-                                modifier = Modifier.weight(1f)
-                            )
+            Column(modifier = Modifier.fillMaxWidth()) {
+                Surface(tonalElevation = 2.dp) {
+                    Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp)) {
+                        Text(statusMessage, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        if (currentTab == 0 && settings.paneMode == PaneMode.DUAL) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text("Split:", style = MaterialTheme.typography.labelSmall)
+                                Slider(
+                                    value = settings.dualSplitRatio,
+                                    onValueChange = { settings = settings.copy(dualSplitRatio = it.coerceIn(0.25f, 0.75f)) },
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
                         }
                     }
+                }
+                NavigationBar {
+                    NavigationBarItem(
+                        selected = currentTab == 0,
+                        onClick = { currentTab = 0 },
+                        icon = { Icon(Icons.Default.Folder, contentDescription = "Files") },
+                        label = { Text("Files") }
+                    )
+                    NavigationBarItem(
+                        selected = currentTab == 1,
+                        onClick = { currentTab = 1 },
+                        icon = { Icon(Icons.Default.PieChart, contentDescription = "Storage") },
+                        label = { Text("Storage") }
+                    )
                 }
             }
         }
     ) { padding ->
-        Column(modifier = Modifier.fillMaxSize().padding(padding)) {
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                FilterChip(
-                    selected = settings.paneMode == PaneMode.SINGLE,
-                    onClick = { settings = settings.copy(paneMode = PaneMode.SINGLE) },
-                    label = { Text("Single") }
-                )
-                FilterChip(
-                    selected = settings.paneMode == PaneMode.DUAL,
-                    onClick = { settings = settings.copy(paneMode = PaneMode.DUAL) },
-                    label = { Text("Dual") }
-                )
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                    AssistChip(
-                        onClick = {
-                            val intent = Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION).apply {
-                                data = Uri.parse("package:${context.packageName}")
-                            }
-                            context.startActivity(intent)
-                        },
-                        label = { Text("All Files") }
+        if (currentTab == 1) {
+            Box(modifier = Modifier.fillMaxSize().padding(padding)) {
+                StorageHubScreen(onStatus = { statusMessage = it })
+            }
+        } else {
+            Column(modifier = Modifier.fillMaxSize().padding(padding)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    FilterChip(
+                        selected = settings.paneMode == PaneMode.SINGLE,
+                        onClick = { settings = settings.copy(paneMode = PaneMode.SINGLE) },
+                        label = { Text("Single") }
+                    )
+                    FilterChip(
+                        selected = settings.paneMode == PaneMode.DUAL,
+                        onClick = { settings = settings.copy(paneMode = PaneMode.DUAL) },
+                        label = { Text("Dual") }
+                    )
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                        AssistChip(
+                            onClick = {
+                                val intent = Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION).apply {
+                                    data = Uri.parse("package:${context.packageName}")
+                                }
+                                context.startActivity(intent)
+                            },
+                            label = { Text("All Files") }
+                        )
+                    }
+                    OutlinedTextField(
+                        value = searchQuery,
+                        onValueChange = { searchQuery = it },
+                        placeholder = { Text("Search") },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f).height(48.dp)
                     )
                 }
-                OutlinedTextField(
-                    value = searchQuery,
-                    onValueChange = { searchQuery = it },
-                    placeholder = { Text("Search") },
-                    singleLine = true,
-                    modifier = Modifier.weight(1f).height(48.dp)
-                )
-            }
 
-            if (settings.paneMode == PaneMode.SINGLE) {
-                FilePane(
-                    title = if (activePane == 0) "Pane 1" else "Pane 2",
-                    currentPath = if (activePane == 0) leftPath else rightPath,
-                    items = if (activePane == 0) leftItems else rightItems,
-                    showGreenBar = settings.showGreenStorageBar,
-                    onNavigate = { newPath -> if (activePane == 0) leftPath = newPath else rightPath = newPath },
-                    onAction = { entry -> selectedEntry = entry },
-                    modifier = Modifier.fillMaxSize()
-                )
-            } else {
-                Row(modifier = Modifier.fillMaxSize()) {
+                if (settings.paneMode == PaneMode.SINGLE) {
                     FilePane(
-                        title = "Left",
-                        currentPath = leftPath,
-                        items = leftItems,
+                        title = if (activePane == 0) "Pane 1" else "Pane 2",
+                        currentPath = if (activePane == 0) leftPath else rightPath,
+                        items = if (activePane == 0) leftItems else rightItems,
                         showGreenBar = settings.showGreenStorageBar,
-                        onNavigate = { leftPath = it; activePane = 0 },
-                        onAction = { entry -> activePane = 0; selectedEntry = entry },
-                        modifier = Modifier.weight(settings.dualSplitRatio).fillMaxHeight()
+                        onNavigate = { newPath -> if (activePane == 0) leftPath = newPath else rightPath = newPath },
+                        onAction = { entry -> selectedEntry = entry },
+                        modifier = Modifier.fillMaxSize()
                     )
-                    VerticalDivider()
-                    FilePane(
-                        title = "Right",
-                        currentPath = rightPath,
-                        items = rightItems,
-                        showGreenBar = settings.showGreenStorageBar,
-                        onNavigate = { rightPath = it; activePane = 1 },
-                        onAction = { entry -> activePane = 1; selectedEntry = entry },
-                        modifier = Modifier.weight((1f - settings.dualSplitRatio).coerceAtLeast(0.25f)).fillMaxHeight()
-                    )
+                } else {
+                    Row(modifier = Modifier.fillMaxSize()) {
+                        FilePane(
+                            title = "Left",
+                            currentPath = leftPath,
+                            items = leftItems,
+                            showGreenBar = settings.showGreenStorageBar,
+                            onNavigate = { leftPath = it; activePane = 0 },
+                            onAction = { entry -> activePane = 0; selectedEntry = entry },
+                            modifier = Modifier.weight(settings.dualSplitRatio).fillMaxHeight()
+                        )
+                        VerticalDivider()
+                        FilePane(
+                            title = "Right",
+                            currentPath = rightPath,
+                            items = rightItems,
+                            showGreenBar = settings.showGreenStorageBar,
+                            onNavigate = { rightPath = it; activePane = 1 },
+                            onAction = { entry -> activePane = 1; selectedEntry = entry },
+                            modifier = Modifier.weight((1f - settings.dualSplitRatio).coerceAtLeast(0.25f)).fillMaxHeight()
+                        )
+                    }
                 }
             }
         }
@@ -258,11 +289,17 @@ fun VisualFileManagerApp() {
         ModalBottomSheet(onDismissRequest = { showMenuSheet = false }) {
             Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("MT Manager Menu", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                MenuActionRow("Open Manage Storage") {
+                    currentTab = 1
+                    showMenuSheet = false
+                }
                 MenuActionRow("New Folder in Active Pane") {
+                    currentTab = 0
                     showMenuSheet = false
                     showNewFolderDialog = true
                 }
                 MenuActionRow("Batch Rename Files in Active Pane") {
+                    currentTab = 0
                     showMenuSheet = false
                     showBatchRenameDialog = true
                 }
