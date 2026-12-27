@@ -1,5 +1,7 @@
 package com.visualfilemanager.util
 
+import java.io.BufferedInputStream
+import java.io.BufferedOutputStream
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
@@ -7,6 +9,16 @@ import java.security.MessageDigest
 import java.util.zip.ZipEntry
 import java.util.zip.ZipFile
 import java.util.zip.ZipInputStream
+import java.util.zip.ZipOutputStream
+
+data class ApkInspectionReport(
+    val entryCount: Int,
+    val dexCount: Int,
+    val hasManifest: Boolean,
+    val hasResourcesArsc: Boolean,
+    val hasSignatureMetaInf: Boolean,
+    val topEntries: List<String>
+)
 
 object FileOps {
 
@@ -65,7 +77,10 @@ object FileOps {
                 val entries = zip.entries()
                 while (entries.hasMoreElements()) {
                     val e = entries.nextElement()
-                    list.add(if (e.isDirectory) "[DIR] ${e.name}" else "${e.name} (${StorageScanner.formatSize(e.size.coerceAtLeast(0L))})")
+                    list.add(
+                        if (e.isDirectory) "[DIR] ${e.name}"
+                        else "${e.name} (${StorageScanner.formatSize(e.size.coerceAtLeast(0L))})"
+                    )
                 }
                 list
             }
@@ -74,13 +89,91 @@ object FileOps {
         }
     }
 
+    fun inspectApkOrZip(file: File): ApkInspectionReport {
+        var entryCount = 0
+        var dexCount = 0
+        var hasManifest = false
+        var hasResources = false
+        var hasMetaInf = false
+        val entries = mutableListOf<String>()
+
+        try {
+            ZipInputStream(BufferedInputStream(FileInputStream(file))).use { zis ->
+                var entry: ZipEntry? = zis.nextEntry
+                while (entry != null) {
+                    val name = entry.name
+                    entryCount++
+                    if (name.endsWith(".dex")) dexCount++
+                    if (name == "AndroidManifest.xml") hasManifest = true
+                    if (name == "resources.arsc") hasResources = true
+                    if (
+                        name.startsWith("META-INF/") &&
+                        (name.endsWith(".RSA") || name.endsWith(".DSA") || name.endsWith(".EC") || name.endsWith(".SF"))
+                    ) {
+                        hasMetaInf = true
+                    }
+                    if (entries.size < 150) {
+                        val sizeLabel = if (entry.isDirectory) "DIR" else StorageScanner.formatSize(entry.size.coerceAtLeast(0L))
+                        entries.add("$name  ($sizeLabel)")
+                    }
+                    zis.closeEntry()
+                    entry = zis.nextEntry
+                }
+            }
+        } catch (e: Exception) {
+            entries.add("Error reading archive: ${e.message}")
+        }
+
+        return ApkInspectionReport(
+            entryCount = entryCount,
+            dexCount = dexCount,
+            hasManifest = hasManifest,
+            hasResourcesArsc = hasResources,
+            hasSignatureMetaInf = hasMetaInf,
+            topEntries = entries
+        )
+    }
+
+    fun zipItems(sources: List<File>, destZip: File): Boolean {
+        if (sources.isEmpty()) return false
+        return try {
+            destZip.parentFile?.mkdirs()
+            val canonicalDest = destZip.canonicalPath
+            ZipOutputStream(BufferedOutputStream(FileOutputStream(destZip))).use { zos ->
+                fun addFile(file: File, basePath: String) {
+                    if (!file.exists() || file.canonicalPath == canonicalDest) return
+                    val entryName = if (basePath.isEmpty()) file.name else "$basePath/${file.name}"
+                    if (file.isDirectory) {
+                        zos.putNextEntry(ZipEntry("$entryName/"))
+                        zos.closeEntry()
+                        file.listFiles()?.forEach { addFile(it, entryName) }
+                    } else {
+                        zos.putNextEntry(ZipEntry(entryName))
+                        FileInputStream(file).use { fis -> fis.copyTo(zos) }
+                        zos.closeEntry()
+                    }
+                }
+                sources.forEach { addFile(it, "") }
+            }
+            true
+        } catch (_: Exception) {
+            false
+        }
+    }
+
     fun extractArchive(archiveFile: File, destDir: File): Boolean {
         if (!destDir.exists()) destDir.mkdirs()
+        val canonicalDest = destDir.canonicalPath
         return try {
             ZipInputStream(FileInputStream(archiveFile)).use { zis ->
                 var entry: ZipEntry? = zis.nextEntry
                 while (entry != null) {
                     val outFile = File(destDir, entry.name)
+                    if (!outFile.canonicalPath.startsWith(canonicalDest + File.separator) && outFile.canonicalPath != canonicalDest) {
+                        zis.closeEntry()
+                        entry = zis.nextEntry
+                        continue
+                    }
                     if (entry.isDirectory) {
                         outFile.mkdirs()
                     } else {
