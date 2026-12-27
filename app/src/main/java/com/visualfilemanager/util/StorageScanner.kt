@@ -3,42 +3,124 @@ package com.visualfilemanager.util
 import com.visualfilemanager.model.FileEntry
 import java.io.File
 import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
+
+enum class SortMode(val label: String) {
+    NAME_ASC("Name A→Z"),
+    NAME_DESC("Name Z→A"),
+    SIZE_DESC("Size High→Low"),
+    SIZE_ASC("Size Low→High"),
+    NUMBER_ASC("Number (1,2,10)")
+}
 
 object StorageScanner {
 
-    fun scanDirectory(dir: File, showHidden: Boolean): List<FileEntry> {
+    private data class CachedSize(val bytes: Long, val timestampMs: Long)
+
+    private val sizeCache = ConcurrentHashMap<String, CachedSize>()
+    private const val CACHE_TTL_MS = 15_000L
+
+    fun invalidateCache(pathPrefix: String? = null) {
+        if (pathPrefix == null) {
+            sizeCache.clear()
+        } else {
+            sizeCache.keys.removeIf { it.startsWith(pathPrefix) }
+        }
+    }
+
+    fun scanDirectory(
+        dir: File,
+        showHidden: Boolean,
+        sortMode: SortMode = SortMode.NAME_ASC
+    ): List<FileEntry> {
         if (!dir.exists() || !dir.isDirectory) return emptyList()
-        val children = dir.listFiles()
+
+        val rawChildren = dir.listFiles()
             ?.filter { showHidden || !it.name.startsWith(".") }
-            ?.sortedWith(compareBy<File> { !it.isDirectory }.thenBy { it.name.lowercase(Locale.ROOT) })
             ?: emptyList()
 
-        val sizes = children.map { file ->
-            if (file.isDirectory) shallowFolderSize(file) else file.length()
-        }
-        val total = sizes.sum().coerceAtLeast(1L)
-
-        return children.mapIndexed { idx, file ->
-            val size = sizes[idx]
-            val pct = ((size.toDouble() / total.toDouble()) * 100.0).toFloat().coerceIn(0f, 100f)
+        val entries = rawChildren.map { file ->
+            val size = if (file.isDirectory) getFolderSizeCached(file) else file.length()
             FileEntry(
                 file = file,
                 name = file.name,
                 isDirectory = file.isDirectory,
                 sizeBytes = size,
-                percentOfParent = pct
+                percentOfParent = 0f
             )
         }
+
+        val total = entries.sumOf { it.sizeBytes }.coerceAtLeast(1L)
+        val withPercent = entries.map { entry ->
+            val pct = ((entry.sizeBytes.toDouble() / total.toDouble()) * 100.0)
+                .toFloat()
+                .coerceIn(0f, 100f)
+            entry.copy(percentOfParent = pct)
+        }
+
+        val comparator: Comparator<FileEntry> = when (sortMode) {
+            SortMode.NAME_ASC -> compareBy<FileEntry> { !it.isDirectory }
+                .thenBy { it.name.lowercase(Locale.ROOT) }
+            SortMode.NAME_DESC -> compareBy<FileEntry> { !it.isDirectory }
+                .thenByDescending { it.name.lowercase(Locale.ROOT) }
+            SortMode.SIZE_DESC -> compareBy<FileEntry> { !it.isDirectory }
+                .thenByDescending { it.sizeBytes }
+                .thenBy { it.name.lowercase(Locale.ROOT) }
+            SortMode.SIZE_ASC -> compareBy<FileEntry> { !it.isDirectory }
+                .thenBy { it.sizeBytes }
+                .thenBy { it.name.lowercase(Locale.ROOT) }
+            SortMode.NUMBER_ASC -> compareBy<FileEntry> { !it.isDirectory }
+                .thenComparator { a, b -> compareNatural(a.name, b.name) }
+        }
+
+        return withPercent.sortedWith(comparator)
     }
 
-    // Fast shallow scan so phone UI doesn't freeze on large SD cards
-    private fun shallowFolderSize(folder: File): Long {
-        val entries = folder.listFiles() ?: return 0L
+    private fun getFolderSizeCached(folder: File): Long {
+        val key = folder.absolutePath
+        val now = System.currentTimeMillis()
+        sizeCache[key]?.let { cached ->
+            if (now - cached.timestampMs <= CACHE_TTL_MS) return cached.bytes
+        }
+        val computed = computeFolderSizeRecursive(folder, depth = 0, budget = intArrayOf(4000))
+        sizeCache[key] = CachedSize(computed, now)
+        return computed
+    }
+
+    private fun computeFolderSizeRecursive(folder: File, depth: Int, budget: IntArray): Long {
+        if (depth > 10 || budget[0] <= 0) return 0L
+        val children = folder.listFiles() ?: return 0L
         var sum = 0L
-        for (entry in entries.take(250)) {
-            sum += if (entry.isFile) entry.length() else 0L
+        for (child in children) {
+            if (budget[0] <= 0) break
+            budget[0]--
+            sum += if (child.isDirectory) {
+                computeFolderSizeRecursive(child, depth + 1, budget)
+            } else {
+                child.length()
+            }
         }
         return sum
+    }
+
+    private fun compareNatural(a: String, b: String): Int {
+        val regex = Regex("(\\d+|\\D+)")
+        val tokensA = regex.findAll(a.lowercase(Locale.ROOT)).map { it.value }.toList()
+        val tokensB = regex.findAll(b.lowercase(Locale.ROOT)).map { it.value }.toList()
+        val n = minOf(tokensA.size, tokensB.size)
+        for (i in 0 until n) {
+            val ta = tokensA[i]
+            val tb = tokensB[i]
+            val numA = ta.toBigIntegerOrNull()
+            val numB = tb.toBigIntegerOrNull()
+            val cmp = if (numA != null && numB != null) {
+                numA.compareTo(numB)
+            } else {
+                ta.compareTo(tb)
+            }
+            if (cmp != 0) return cmp
+        }
+        return tokensA.size.compareTo(tokensB.size)
     }
 
     fun formatSize(bytes: Long): String {
