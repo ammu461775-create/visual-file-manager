@@ -18,7 +18,7 @@ object StorageScanner {
     private data class CachedSize(val bytes: Long, val timestampMs: Long)
 
     private val sizeCache = ConcurrentHashMap<String, CachedSize>()
-    private const val CACHE_TTL_MS = 15_000L
+    private const val CACHE_TTL_MS = 60_000L
 
     fun invalidateCache(pathPrefix: String? = null) {
         if (pathPrefix == null) {
@@ -28,7 +28,7 @@ object StorageScanner {
         }
     }
 
-    fun scanDirectory(
+    fun listDirectoryFast(
         dir: File,
         showHidden: Boolean,
         sortMode: SortMode = SortMode.NAME_ASC
@@ -40,24 +40,59 @@ object StorageScanner {
             ?: emptyList()
 
         val entries = rawChildren.map { file ->
-            val size = if (file.isDirectory) getFolderSizeCached(file) else file.length()
+            val cached = if (file.isDirectory) getCachedSizeIfFresh(file) else null
             FileEntry(
                 file = file,
                 name = file.name,
                 isDirectory = file.isDirectory,
-                sizeBytes = size,
+                sizeBytes = cached ?: if (file.isDirectory) 0L else file.length(),
                 percentOfParent = 0f
             )
         }
 
+        return sortEntries(recalculatePercentages(entries), sortMode)
+    }
+
+    fun computeSizesForEntries(
+        entries: List<FileEntry>,
+        sortMode: SortMode,
+        shouldContinue: () -> Boolean = { true }
+    ): List<FileEntry> {
+        if (entries.isEmpty()) return emptyList()
+
+        val updated = entries.map { entry ->
+            if (!shouldContinue()) return entries
+            if (!entry.isDirectory) {
+                entry
+            } else {
+                val size = getFolderSizeCached(entry.file)
+                entry.copy(sizeBytes = size)
+            }
+        }
+
+        return sortEntries(recalculatePercentages(updated), sortMode)
+    }
+
+    fun scanDirectory(
+        dir: File,
+        showHidden: Boolean,
+        sortMode: SortMode = SortMode.NAME_ASC
+    ): List<FileEntry> {
+        val fast = listDirectoryFast(dir, showHidden, sortMode)
+        return computeSizesForEntries(fast, sortMode)
+    }
+
+    private fun recalculatePercentages(entries: List<FileEntry>): List<FileEntry> {
         val total = entries.sumOf { it.sizeBytes }.coerceAtLeast(1L)
-        val withPercent = entries.map { entry ->
+        return entries.map { entry ->
             val pct = ((entry.sizeBytes.toDouble() / total.toDouble()) * 100.0)
                 .toFloat()
                 .coerceIn(0f, 100f)
             entry.copy(percentOfParent = pct)
         }
+    }
 
+    private fun sortEntries(entries: List<FileEntry>, sortMode: SortMode): List<FileEntry> {
         val comparator: Comparator<FileEntry> = when (sortMode) {
             SortMode.NAME_ASC -> compareBy<FileEntry> { !it.isDirectory }
                 .thenBy { it.name.lowercase(Locale.ROOT) }
@@ -72,18 +107,20 @@ object StorageScanner {
             SortMode.NUMBER_ASC -> compareBy<FileEntry> { !it.isDirectory }
                 .thenComparator { a, b -> compareNatural(a.name, b.name) }
         }
+        return entries.sortedWith(comparator)
+    }
 
-        return withPercent.sortedWith(comparator)
+    private fun getCachedSizeIfFresh(folder: File): Long? {
+        val key = folder.absolutePath
+        val now = System.currentTimeMillis()
+        val cached = sizeCache[key] ?: return null
+        return if (now - cached.timestampMs <= CACHE_TTL_MS) cached.bytes else null
     }
 
     private fun getFolderSizeCached(folder: File): Long {
-        val key = folder.absolutePath
-        val now = System.currentTimeMillis()
-        sizeCache[key]?.let { cached ->
-            if (now - cached.timestampMs <= CACHE_TTL_MS) return cached.bytes
-        }
+        getCachedSizeIfFresh(folder)?.let { return it }
         val computed = computeFolderSizeRecursive(folder, depth = 0, budget = intArrayOf(4000))
-        sizeCache[key] = CachedSize(computed, now)
+        sizeCache[folder.absolutePath] = CachedSize(computed, System.currentTimeMillis())
         return computed
     }
 
