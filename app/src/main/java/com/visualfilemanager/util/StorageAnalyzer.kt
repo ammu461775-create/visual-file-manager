@@ -40,14 +40,31 @@ object StorageAnalyzer {
     private val docExt = setOf("pdf", "doc", "docx", "txt", "xlsx", "xls", "ppt", "pptx", "csv", "md")
     private val apkExt = setOf("apk", "xapk", "apks")
 
+    @Volatile
+    private var cachedOverview: StorageOverview? = null
+
+    fun getCachedOverview(): StorageOverview? = cachedOverview
+
+    fun clearCache() {
+        cachedOverview = null
+    }
+
     fun getTrashDir(root: File = Environment.getExternalStorageDirectory()): File {
         return File(root, ".VFM_Trash").apply { if (!exists()) mkdirs() }
     }
 
     fun analyze(
         root: File = Environment.getExternalStorageDirectory(),
+        forceRescan: Boolean = false,
         onProgress: (ScanProgress) -> Unit = {}
     ): StorageOverview {
+        if (!forceRescan) {
+            cachedOverview?.let { existing ->
+                onProgress(ScanProgress(percent = 100, currentPath = "Loaded from cache", scannedFiles = existing.categories.sumOf { it.files.size }))
+                return existing
+            }
+        }
+
         val stat = StatFs(root.absolutePath)
         val total = stat.totalBytes.coerceAtLeast(1L)
         val free = stat.availableBytes
@@ -191,6 +208,51 @@ object StorageAnalyzer {
             compressedFiles = archives.sortedByDescending { it.length() },
             apkFiles = apks.sortedByDescending { it.length() },
             categories = categories
+        ).also { cachedOverview = it }
+    }
+
+    fun onFileMovedToTrash(originalFile: File, trashedFile: File?) {
+        val current = cachedOverview ?: return
+        val updatedTrash = if (trashedFile != null) {
+            (current.recycleBinFiles + trashedFile).sortedByDescending { it.length() }
+        } else {
+            current.recycleBinFiles
+        }
+        cachedOverview = current.copy(
+            largeFiles = current.largeFiles.filterNot { it.absolutePath == originalFile.absolutePath },
+            duplicateGroups = current.duplicateGroups.mapNotNull { group ->
+                val filtered = group.filterNot { it.absolutePath == originalFile.absolutePath }
+                if (filtered.size > 1) filtered else null
+            },
+            recycleBinFiles = updatedTrash,
+            compressedFiles = current.compressedFiles.filterNot { it.absolutePath == originalFile.absolutePath },
+            apkFiles = current.apkFiles.filterNot { it.absolutePath == originalFile.absolutePath },
+            categories = current.categories.map { bucket ->
+                if (bucket.name == "Recycle bin") {
+                    bucket.copy(sizeBytes = updatedTrash.sumOf { it.length() }, files = updatedTrash)
+                } else {
+                    val filtered = bucket.files.filterNot { it.absolutePath == originalFile.absolutePath }
+                    bucket.copy(sizeBytes = filtered.sumOf { it.length() }, files = filtered)
+                }
+            }
+        )
+    }
+
+    fun onFileDeletedForever(file: File) {
+        val current = cachedOverview ?: return
+        cachedOverview = current.copy(
+            largeFiles = current.largeFiles.filterNot { it.absolutePath == file.absolutePath },
+            duplicateGroups = current.duplicateGroups.mapNotNull { group ->
+                val filtered = group.filterNot { it.absolutePath == file.absolutePath }
+                if (filtered.size > 1) filtered else null
+            },
+            recycleBinFiles = current.recycleBinFiles.filterNot { it.absolutePath == file.absolutePath },
+            compressedFiles = current.compressedFiles.filterNot { it.absolutePath == file.absolutePath },
+            apkFiles = current.apkFiles.filterNot { it.absolutePath == file.absolutePath },
+            categories = current.categories.map { bucket ->
+                val filtered = bucket.files.filterNot { it.absolutePath == file.absolutePath }
+                bucket.copy(sizeBytes = filtered.sumOf { it.length() }, files = filtered)
+            }
         )
     }
 
@@ -212,13 +274,14 @@ object StorageAnalyzer {
         }
     }
 
-    fun moveToRecycleBin(file: File): Boolean {
+    fun moveToRecycleBin(file: File): File? {
         val trash = getTrashDir()
         val target = File(trash, "${System.currentTimeMillis()}_${file.name}")
         return try {
-            file.renameTo(target) || (FileOps.copyItem(file, trash) && file.deleteRecursively())
+            val moved = file.renameTo(target) || (FileOps.copyItem(file, trash) && file.deleteRecursively())
+            if (moved) target else null
         } catch (_: Exception) {
-            false
+            null
         }
     }
 }
