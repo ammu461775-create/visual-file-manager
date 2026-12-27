@@ -312,7 +312,15 @@ fun VisualFileManagerApp() {
     val colorScheme = if (settings.darkTheme) {
         darkColorScheme(
             primary = Color(0xFF66BB6A),
-            secondaryContainer = Color(0xFF1B5E20)
+            secondaryContainer = Color(0xFF1B5E20),
+            background = Color(0xFF101316),
+            surface = Color(0xFF161A1E),
+            surfaceVariant = Color(0xFF22282E),
+            surfaceContainerLowest = Color(0xFF0C0F12),
+            surfaceContainerLow = Color(0xFF14181C),
+            surfaceContainer = Color(0xFF1A1F24),
+            surfaceContainerHigh = Color(0xFF21272D),
+            surfaceContainerHighest = Color(0xFF2A3138)
         )
     } else {
         lightColorScheme(
@@ -320,6 +328,8 @@ fun VisualFileManagerApp() {
             secondaryContainer = Color(0xFFC8E6C9)
         )
     }
+
+    val dialogContainer = MaterialTheme.colorScheme.surfaceContainerHigh
 
     MaterialTheme(colorScheme = colorScheme) {
         Box(modifier = Modifier.fillMaxSize()) {
@@ -596,6 +606,7 @@ fun VisualFileManagerApp() {
     // Storage Permission Dialog
     if (showStoragePermDialog && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
         AlertDialog(
+            containerColor = dialogContainer,
             onDismissRequest = { showStoragePermDialog = false },
             title = { Text("All Files Access") },
             text = { Text("This opens Android Settings so you can grant All Files Access permission for this app.") },
@@ -618,10 +629,14 @@ fun VisualFileManagerApp() {
     selectedEntry?.let { entry ->
         val file = entry.file
         val isArchive = file.extension.lowercase() in listOf("apk", "zip", "jar", "obb")
-        ModalBottomSheet(onDismissRequest = { selectedEntry = null }) {
+        val meta = FileOps.fileTypeInfo(file)
+        ModalBottomSheet(
+            containerColor = dialogContainer,
+            onDismissRequest = { selectedEntry = null }
+        ) {
             Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text(entry.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                Text("${StorageScanner.formatSize(entry.sizeBytes)} • ${entry.percentOfParent.toInt()}%", style = MaterialTheme.typography.bodySmall)
+                Text("${meta.label} (${meta.badge}) • ${StorageScanner.formatSize(entry.sizeBytes)} • ${entry.percentOfParent.toInt()}%", style = MaterialTheme.typography.bodySmall)
                 HorizontalDivider()
                 MenuActionRow("Copy to other pane (${oppositeDir().name})") {
                     val ok = FileOps.copyItem(file, oppositeDir())
@@ -677,7 +692,10 @@ fun VisualFileManagerApp() {
 
     // Menu Sheet (MT-style File Tools)
     if (showMenuSheet) {
-        ModalBottomSheet(onDismissRequest = { showMenuSheet = false }) {
+        ModalBottomSheet(
+            containerColor = dialogContainer,
+            onDismissRequest = { showMenuSheet = false }
+        ) {
             Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text("File Tools", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                 MenuActionRow("Extract APK (User / System)") {
@@ -784,7 +802,7 @@ fun VisualFileManagerApp() {
             },
             properties = DialogProperties(usePlatformDefaultWidth = false)
         ) {
-            Surface(modifier = Modifier.fillMaxSize()) {
+            Surface(color = MaterialTheme.colorScheme.background, modifier = Modifier.fillMaxSize()) {
                 Column(modifier = Modifier.fillMaxSize()) {
                     TopAppBar(
                         title = {
@@ -1115,7 +1133,10 @@ fun VisualFileManagerApp() {
         }
 
         if (editorLineActionSheet) {
-            ModalBottomSheet(onDismissRequest = { editorLineActionSheet = false }) {
+            ModalBottomSheet(
+                containerColor = dialogContainer,
+                onDismissRequest = { editorLineActionSheet = false }
+            ) {
                 Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text("Line & Text Tools", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                     MenuActionRow("Duplicate line") {
@@ -1168,6 +1189,7 @@ fun VisualFileManagerApp() {
     // File Info Dialog
     if (showEditorInfoDialog) {
         AlertDialog(
+            containerColor = dialogContainer,
             onDismissRequest = { showEditorInfoDialog = false },
             title = { Text(editorFile?.name ?: "untitled") },
             text = {
@@ -1208,6 +1230,7 @@ fun VisualFileManagerApp() {
         val lineCountStat = text.split('\n').size
 
         AlertDialog(
+            containerColor = dialogContainer,
             onDismissRequest = { showEditorStatsDialog = false },
             title = { Text("Statistics") },
             text = {
@@ -1227,6 +1250,7 @@ fun VisualFileManagerApp() {
 
     if (showSaveAsDialog) {
         AlertDialog(
+            containerColor = dialogContainer,
             onDismissRequest = { showSaveAsDialog = false },
             title = { Text("Save as") },
             text = {
@@ -1254,6 +1278,7 @@ fun VisualFileManagerApp() {
 
     if (showEditorPrefsDialog) {
         AlertDialog(
+            containerColor = dialogContainer,
             onDismissRequest = { showEditorPrefsDialog = false },
             title = { Text("Editor Preferences") },
             text = {
@@ -1283,6 +1308,7 @@ fun VisualFileManagerApp() {
 
     if (showJumpLineDialog) {
         AlertDialog(
+            containerColor = dialogContainer,
             onDismissRequest = { showJumpLineDialog = false },
             title = { Text("Jump to line") },
             text = {
@@ -1309,6 +1335,7 @@ fun VisualFileManagerApp() {
     // Terminal Simulator Tip Dialog + Full Shell Dialog
     if (showTerminalTipDialog) {
         AlertDialog(
+            containerColor = dialogContainer,
             onDismissRequest = { showTerminalTipDialog = false; showTerminalDialog = true },
             title = { Text("Tip") },
             text = {
@@ -1342,6 +1369,7 @@ fun VisualFileManagerApp() {
     if (showActivityRecordDialog) {
         var showMoreInfo by remember { mutableStateOf(false) }
         AlertDialog(
+            containerColor = dialogContainer,
             onDismissRequest = { showActivityRecordDialog = false },
             title = { Text("Activity Record") },
             text = {
@@ -1396,6 +1424,7 @@ fun VisualFileManagerApp() {
             }
         }
         AlertDialog(
+            containerColor = dialogContainer,
             onDismissRequest = { showSmaliDialog = false },
             title = { Text("Smali Instructions") },
             text = {
@@ -1432,6 +1461,7 @@ fun VisualFileManagerApp() {
     // Deep APK / Archive Inspector Dialog
     apkReport?.let { (file, report) ->
         AlertDialog(
+            containerColor = dialogContainer,
             onDismissRequest = { apkReport = null },
             title = { Text("Inspect: ${file.name}") },
             text = {
@@ -1459,6 +1489,7 @@ fun VisualFileManagerApp() {
     // Hash Result Dialog
     hashResult?.let { (name, hashes) ->
         AlertDialog(
+            containerColor = dialogContainer,
             onDismissRequest = { hashResult = null },
             title = { Text("Hashes: $name") },
             text = { Text(hashes, style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace) },
@@ -1469,6 +1500,7 @@ fun VisualFileManagerApp() {
     // Rename / New Folder / Batch Rename Dialogs
     renameTarget?.let { target ->
         AlertDialog(
+            containerColor = dialogContainer,
             onDismissRequest = { renameTarget = null },
             title = { Text("Rename") },
             text = { OutlinedTextField(value = renameInput, onValueChange = { renameInput = it }, singleLine = true) },
@@ -1485,6 +1517,7 @@ fun VisualFileManagerApp() {
 
     if (showNewFolderDialog) {
         AlertDialog(
+            containerColor = dialogContainer,
             onDismissRequest = { showNewFolderDialog = false },
             title = { Text("New Folder") },
             text = { OutlinedTextField(value = newFolderName, onValueChange = { newFolderName = it }, singleLine = true) },
@@ -1501,6 +1534,7 @@ fun VisualFileManagerApp() {
 
     if (showBatchRenameDialog) {
         AlertDialog(
+            containerColor = dialogContainer,
             onDismissRequest = { showBatchRenameDialog = false },
             title = { Text("Batch Rename Prefix") },
             text = { OutlinedTextField(value = batchPrefix, onValueChange = { batchPrefix = it }, singleLine = true) },
@@ -1521,6 +1555,7 @@ fun VisualFileManagerApp() {
         var patternDraft by remember(settings.apkNamePattern) { mutableStateOf(settings.apkNamePattern) }
 
         AlertDialog(
+            containerColor = dialogContainer,
             onDismissRequest = { showSettingsDialog = false },
             title = { Text("Preferences / Settings") },
             text = {
@@ -1560,7 +1595,14 @@ fun VisualFileManagerApp() {
                             value = exportPathDraft,
                             onValueChange = { exportPathDraft = it },
                             label = { Text("APK Export Path") },
-                            singleLine = true,
+                            maxLines = 2,
+                            trailingIcon = {
+                                if (exportPathDraft.isNotEmpty()) {
+                                    IconButton(onClick = { exportPathDraft = "" }) {
+                                        Icon(Icons.Default.Clear, contentDescription = "Clear path")
+                                    }
+                                }
+                            },
                             modifier = Modifier.fillMaxWidth()
                         )
                     }
@@ -1571,6 +1613,18 @@ fun VisualFileManagerApp() {
                             label = { Text("APK Name Pattern ({A}_{V})") },
                             singleLine = true,
                             modifier = Modifier.fillMaxWidth()
+                        )
+                        val previewName = patternDraft
+                            .replace("{A}", "TradeLock")
+                            .replace("{P}", "com.tradelock")
+                            .replace("{V}", "1.0")
+                            .replace("{C}", "1")
+                            .ifBlank { "TradeLock_1.0" }
+                        Text(
+                            "Preview: $previewName.apk",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.padding(top = 4.dp)
                         )
                     }
                 }
@@ -1651,7 +1705,7 @@ private fun ExtractApkDialog(
     }
 
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-        Surface(modifier = Modifier.fillMaxSize()) {
+        Surface(color = MaterialTheme.colorScheme.background, modifier = Modifier.fillMaxSize()) {
             Column(modifier = Modifier.fillMaxSize()) {
                 TopAppBar(
                     title = {
@@ -1791,6 +1845,7 @@ private fun ExtractApkDialog(
 
     if (prefsOpen) {
         AlertDialog(
+            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
             onDismissRequest = { prefsOpen = false },
             title = { Text("Preferences") },
             text = {
@@ -1799,7 +1854,7 @@ private fun ExtractApkDialog(
                         value = exportPath,
                         onValueChange = { exportPath = it },
                         label = { Text("APK storage path") },
-                        singleLine = true,
+                        maxLines = 2,
                         modifier = Modifier.fillMaxWidth()
                     )
                     OutlinedTextField(
@@ -1993,6 +2048,7 @@ private fun FilePane(
             items(items, key = { it.file.absolutePath }) { entry ->
                 val fillFraction = (entry.percentOfParent / 100f).coerceIn(0f, 1f)
                 val isSelected = entry.file.absolutePath in selectedPaths
+                val meta = remember(entry.file.absolutePath) { FileOps.fileTypeInfo(entry.file) }
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -2037,9 +2093,24 @@ private fun FilePane(
                         )
                         Spacer(Modifier.width(6.dp))
                         Column(modifier = Modifier.weight(1f)) {
-                            Text(entry.name, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall)
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                                if (!entry.isDirectory) {
+                                    Surface(
+                                        color = MaterialTheme.colorScheme.primaryContainer,
+                                        shape = RoundedCornerShape(4.dp)
+                                    ) {
+                                        Text(
+                                            text = meta.badge,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
+                                        )
+                                    }
+                                }
+                                Text(entry.name, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall)
+                            }
                             Text(
-                                text = "${StorageScanner.formatSize(entry.sizeBytes)} • ${entry.percentOfParent.toInt()}%",
+                                text = "${meta.label} • ${StorageScanner.formatSize(entry.sizeBytes)} • ${entry.percentOfParent.toInt()}%",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = if (entry.isDirectory) Color(0xFF1B5E20) else MaterialTheme.colorScheme.onSurfaceVariant
                             )
