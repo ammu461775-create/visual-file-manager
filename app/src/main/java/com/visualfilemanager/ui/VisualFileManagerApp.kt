@@ -10,6 +10,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -17,6 +18,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
@@ -28,9 +30,11 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -51,6 +55,7 @@ import com.visualfilemanager.util.InstalledApkInfo
 import com.visualfilemanager.util.SortMode
 import com.visualfilemanager.util.StorageScanner
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -736,6 +741,18 @@ fun VisualFileManagerApp() {
         val safeCursor = editorValue.selection.start.coerceIn(0, editorValue.text.length)
         val cursorLine = editorValue.text.take(safeCursor).count { it == '\n' } + 1
 
+        val editorScrollState = rememberScrollState()
+        var showFastScrollbar by remember { mutableStateOf(false) }
+
+        LaunchedEffect(editorScrollState.value, editorScrollState.isScrollInProgress) {
+            if (editorScrollState.isScrollInProgress) {
+                showFastScrollbar = true
+            } else if (showFastScrollbar) {
+                delay(1400L)
+                showFastScrollbar = false
+            }
+        }
+
         var editorMenuExpanded by remember { mutableStateOf(false) }
         var fileSubMenuExpanded by remember { mutableStateOf(false) }
 
@@ -780,11 +797,15 @@ fun VisualFileManagerApp() {
                                     text = fileName,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.clickable { showEditorInfoDialog = true }
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .clickable { showEditorInfoDialog = true }
                                 )
+                                Spacer(Modifier.width(8.dp))
                                 Text(
                                     text = "$cursorLine:$lineCount $editorCharset",
                                     style = MaterialTheme.typography.labelSmall,
+                                    maxLines = 1,
                                     modifier = Modifier.padding(end = 8.dp)
                                 )
                             }
@@ -939,51 +960,108 @@ fun VisualFileManagerApp() {
                         }
                     }
 
-                    // MT-style borderless editor body (no purple OutlinedTextField border)
-                    Row(modifier = Modifier.fillMaxWidth().weight(1f)) {
-                        if (editorShowLineNumbers) {
-                            LazyColumn(
-                                modifier = Modifier
-                                    .width(44.dp)
-                                    .fillMaxHeight()
-                                    .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f))
-                                    .padding(top = 12.dp),
-                                horizontalAlignment = Alignment.End,
-                                verticalArrangement = Arrangement.spacedBy(2.dp)
-                            ) {
-                                items(lineCount) { idx ->
-                                    Text(
-                                        text = "${idx + 1}",
-                                        style = MaterialTheme.typography.labelSmall.copy(fontSize = (editorFontSize - 3).sp),
-                                        fontFamily = FontFamily.Monospace,
-                                        color = if (idx + 1 == cursorLine) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.padding(end = 8.dp)
-                                    )
+                    // MT-style synced-scroll borderless editor + right-side draggable fast-scroll patti
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f)
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .verticalScroll(editorScrollState)
+                        ) {
+                            if (editorShowLineNumbers) {
+                                Column(
+                                    modifier = Modifier
+                                        .width(44.dp)
+                                        .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f))
+                                        .padding(top = 12.dp, bottom = 24.dp),
+                                    horizontalAlignment = Alignment.End
+                                ) {
+                                    for (idx in 0 until lineCount) {
+                                        Text(
+                                            text = "${idx + 1}",
+                                            style = MaterialTheme.typography.labelSmall.copy(
+                                                fontSize = (editorFontSize - 3).sp,
+                                                lineHeight = (editorFontSize * 1.35f).sp
+                                            ),
+                                            fontFamily = FontFamily.Monospace,
+                                            color = if (idx + 1 == cursorLine) {
+                                                MaterialTheme.colorScheme.primary
+                                            } else {
+                                                MaterialTheme.colorScheme.onSurfaceVariant
+                                            },
+                                            modifier = Modifier.padding(end = 8.dp)
+                                        )
+                                    }
                                 }
                             }
+                            BasicTextField(
+                                value = editorValue,
+                                readOnly = editorReadOnly,
+                                onValueChange = { newVal ->
+                                    if (newVal.text != editorValue.text) {
+                                        undoStack = (undoStack + editorValue.text).takeLast(50)
+                                        redoStack = emptyList()
+                                    }
+                                    editorValue = newVal
+                                },
+                                singleLine = !editorWordWrap,
+                                cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                                textStyle = LocalTextStyle.current.copy(
+                                    fontFamily = FontFamily.Monospace,
+                                    fontSize = editorFontSize.sp,
+                                    lineHeight = (editorFontSize * 1.35f).sp,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                ),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .padding(start = 12.dp, end = 22.dp, top = 12.dp, bottom = 24.dp)
+                            )
                         }
-                        BasicTextField(
-                            value = editorValue,
-                            readOnly = editorReadOnly,
-                            onValueChange = { newVal ->
-                                if (newVal.text != editorValue.text) {
-                                    undoStack = (undoStack + editorValue.text).takeLast(50)
-                                    redoStack = emptyList()
-                                }
-                                editorValue = newVal
-                            },
-                            singleLine = !editorWordWrap,
-                            cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-                            textStyle = LocalTextStyle.current.copy(
-                                fontFamily = FontFamily.Monospace,
-                                fontSize = editorFontSize.sp,
-                                color = MaterialTheme.colorScheme.onSurface
-                            ),
-                            modifier = Modifier
-                                .weight(1f)
-                                .fillMaxHeight()
-                                .padding(12.dp)
-                        )
+
+                        val maxScroll = editorScrollState.maxValue
+                        if (maxScroll > 0 && showFastScrollbar) {
+                            BoxWithConstraints(
+                                modifier = Modifier
+                                    .align(Alignment.CenterEnd)
+                                    .fillMaxHeight()
+                                    .width(24.dp)
+                                    .padding(vertical = 8.dp, horizontal = 4.dp)
+                            ) {
+                                val density = LocalDensity.current
+                                val trackHeightPx = constraints.maxHeight.toFloat().coerceAtLeast(1f)
+                                val thumbHeightDp = 56.dp
+                                val thumbHeightPx = with(density) { thumbHeightDp.toPx() }
+                                val travelPx = (trackHeightPx - thumbHeightPx).coerceAtLeast(1f)
+                                val fraction = (editorScrollState.value.toFloat() / maxScroll.toFloat()).coerceIn(0f, 1f)
+                                val thumbOffsetDp = with(density) { (fraction * travelPx).toDp() }
+
+                                Box(
+                                    modifier = Modifier
+                                        .align(Alignment.TopEnd)
+                                        .offset(y = thumbOffsetDp)
+                                        .width(8.dp)
+                                        .height(thumbHeightDp)
+                                        .clip(RoundedCornerShape(4.dp))
+                                        .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.72f))
+                                        .pointerInput(maxScroll, travelPx) {
+                                            var accumPx = fraction * travelPx
+                                            detectVerticalDragGestures(
+                                                onDragStart = { showFastScrollbar = true },
+                                                onDragEnd = { },
+                                                onVerticalDrag = { change, dragAmount ->
+                                                    change.consume()
+                                                    accumPx = (accumPx + dragAmount).coerceIn(0f, travelPx)
+                                                    val target = ((accumPx / travelPx) * maxScroll).toInt()
+                                                    scope.launch { editorScrollState.scrollTo(target) }
+                                                }
+                                            )
+                                        }
+                                )
+                            }
+                        }
                     }
 
                     // Bottom quick-symbol bar
