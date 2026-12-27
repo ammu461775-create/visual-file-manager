@@ -9,11 +9,9 @@ import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
@@ -35,6 +33,8 @@ import com.visualfilemanager.util.ApkInspectionReport
 import com.visualfilemanager.util.FileOps
 import com.visualfilemanager.util.SortMode
 import com.visualfilemanager.util.StorageScanner
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import java.io.File
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -56,6 +56,7 @@ fun VisualFileManagerApp() {
 
     var showMenuSheet by remember { mutableStateOf(false) }
     var showSettingsDialog by remember { mutableStateOf(false) }
+    var showStoragePermDialog by remember { mutableStateOf(false) }
     var selectedEntry by remember { mutableStateOf<FileEntry?>(null) }
     var editorFile by remember { mutableStateOf<File?>(null) }
     var editorText by remember { mutableStateOf("") }
@@ -67,30 +68,38 @@ fun VisualFileManagerApp() {
     var newFolderName by remember { mutableStateOf("") }
     var showBatchRenameDialog by remember { mutableStateOf(false) }
     var batchPrefix by remember { mutableStateOf("VFM_") }
-    var statusMessage by remember { mutableStateOf("Ready - All MT tools active") }
+    var statusMessage by remember { mutableStateOf("Ready") }
     var currentTab by remember { mutableIntStateOf(0) } // 0 = Files, 1 = Storage
 
     var lastBackPressMs by remember { mutableLongStateOf(0L) }
     var exitToast by remember { mutableStateOf<Toast?>(null) }
 
-    val bookmarks = remember(settings.defaultStorageRoot) {
-        val root = settings.defaultStorageRoot
-        listOf(
-            "Root" to root,
-            "Download" to "$root/Download",
-            "DCIM" to "$root/DCIM",
-            "Documents" to "$root/Documents",
-            "Android" to "$root/Android"
-        )
+    var leftItems by remember { mutableStateOf<List<FileEntry>>(emptyList()) }
+    var rightItems by remember { mutableStateOf<List<FileEntry>>(emptyList()) }
+    var isScanningLeft by remember { mutableStateOf(false) }
+    var isScanningRight by remember { mutableStateOf(false) }
+
+    LaunchedEffect(leftPath, settings.showHiddenFiles, refreshTrigger, searchQuery, sortMode) {
+        isScanningLeft = true
+        val query = searchQuery
+        val scanned = withContext(Dispatchers.IO) {
+            StorageScanner.scanDirectory(File(leftPath), settings.showHiddenFiles, sortMode)
+                .filter { query.isBlank() || it.name.contains(query, ignoreCase = true) }
+        }
+        leftItems = scanned
+        isScanningLeft = false
     }
 
-    val leftItems = remember(leftPath, settings.showHiddenFiles, refreshTrigger, searchQuery, sortMode) {
-        StorageScanner.scanDirectory(File(leftPath), settings.showHiddenFiles, sortMode)
-            .filter { searchQuery.isBlank() || it.name.contains(searchQuery, ignoreCase = true) }
-    }
-    val rightItems = remember(rightPath, settings.showHiddenFiles, refreshTrigger, searchQuery, sortMode) {
-        StorageScanner.scanDirectory(File(rightPath), settings.showHiddenFiles, sortMode)
-            .filter { searchQuery.isBlank() || it.name.contains(searchQuery, ignoreCase = true) }
+    LaunchedEffect(rightPath, settings.showHiddenFiles, refreshTrigger, searchQuery, sortMode, settings.paneMode) {
+        if (settings.paneMode != PaneMode.DUAL && activePane != 1) return@LaunchedEffect
+        isScanningRight = true
+        val query = searchQuery
+        val scanned = withContext(Dispatchers.IO) {
+            StorageScanner.scanDirectory(File(rightPath), settings.showHiddenFiles, sortMode)
+                .filter { query.isBlank() || it.name.contains(query, ignoreCase = true) }
+        }
+        rightItems = scanned
+        isScanningRight = false
     }
 
     fun currentDir(): File = File(if (activePane == 0) leftPath else rightPath)
@@ -109,16 +118,6 @@ fun VisualFileManagerApp() {
         multiSelectMode = false
     }
 
-    fun jumpToBookmark(path: String) {
-        val target = File(path)
-        if (!target.exists() || !target.isDirectory) {
-            statusMessage = "Folder not found: ${target.name}"
-            return
-        }
-        if (activePane == 0) leftPath = path else rightPath = path
-        statusMessage = "Opened ${target.name}"
-    }
-
     fun normalizePath(path: String): String = File(path).absolutePath.trimEnd('/')
 
     BackHandler(enabled = true) {
@@ -128,6 +127,7 @@ fun VisualFileManagerApp() {
             apkReport != null -> apkReport = null
             hashResult != null -> hashResult = null
             renameTarget != null -> renameTarget = null
+            showStoragePermDialog -> showStoragePermDialog = false
             showNewFolderDialog -> showNewFolderDialog = false
             showBatchRenameDialog -> showBatchRenameDialog = false
             showSettingsDialog -> showSettingsDialog = false
@@ -179,7 +179,7 @@ fun VisualFileManagerApp() {
                 },
                 navigationIcon = {
                     IconButton(onClick = { showMenuSheet = true }) {
-                        Icon(Icons.Default.Menu, contentDescription = "MT Menu")
+                        Icon(Icons.Default.Menu, contentDescription = "Menu")
                     }
                 },
                 actions = {
@@ -315,7 +315,11 @@ fun VisualFileManagerApp() {
             }
         } else {
             Column(modifier = Modifier.fillMaxSize().padding(padding)) {
-                // Control Row (Single / Dual / Sort / All Files / Search)
+                if (isScanningLeft || isScanningRight) {
+                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth().height(2.dp))
+                }
+
+                // Control Row (Single / Dual / Sort / Storage Perm / Search)
                 Row(
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp),
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -353,13 +357,8 @@ fun VisualFileManagerApp() {
                     }
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                         AssistChip(
-                            onClick = {
-                                val intent = Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION).apply {
-                                    data = Uri.parse("package:${context.packageName}")
-                                }
-                                context.startActivity(intent)
-                            },
-                            label = { Text("All Files") }
+                            onClick = { showStoragePermDialog = true },
+                            label = { Text("Storage Perm") }
                         )
                     }
                     OutlinedTextField(
@@ -369,22 +368,6 @@ fun VisualFileManagerApp() {
                         singleLine = true,
                         modifier = Modifier.weight(1f).height(48.dp)
                     )
-                }
-
-                // Bookmarks / Quick Jump Bar
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState())
-                        .padding(horizontal = 8.dp, vertical = 2.dp),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    bookmarks.forEach { (label, path) ->
-                        AssistChip(
-                            onClick = { jumpToBookmark(path) },
-                            label = { Text(label) }
-                        )
-                    }
                 }
 
                 if (settings.paneMode == PaneMode.SINGLE) {
@@ -431,6 +414,31 @@ fun VisualFileManagerApp() {
                 }
             }
         }
+    }
+
+    // Storage Permission Confirmation Dialog
+    if (showStoragePermDialog && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+        AlertDialog(
+            onDismissRequest = { showStoragePermDialog = false },
+            title = { Text("All Files Access") },
+            text = {
+                Text("This opens Android Settings so you can grant All Files Access permission for this app.")
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showStoragePermDialog = false
+                        val intent = Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION).apply {
+                            data = Uri.parse("package:${context.packageName}")
+                        }
+                        context.startActivity(intent)
+                    }
+                ) { Text("Open Settings") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showStoragePermDialog = false }) { Text("Cancel") }
+            }
+        )
     }
 
     // File Action Sheet (Copy, Move, Rename, ZIP, Delete, Edit, Inspect APK/ZIP, Hash)
@@ -510,11 +518,11 @@ fun VisualFileManagerApp() {
         }
     }
 
-    // MT Manager Menu Sheet
+    // Menu Sheet
     if (showMenuSheet) {
         ModalBottomSheet(onDismissRequest = { showMenuSheet = false }) {
             Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("MT Manager Menu", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                Text("File Tools", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                 MenuActionRow("Open Manage Storage") {
                     currentTab = 1
                     showMenuSheet = false
