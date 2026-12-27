@@ -513,13 +513,15 @@ private fun FilePane(
                             if (entry.isDirectory) onNavigate(entry.file.absolutePath) else onAction(entry)
                         }
                 ) {
-                    if (entry.isDirectory && showGreenBar) {
-                        Box(
-                            modifier = Modifier
-                                .matchParentSize()
-                                .fillMaxWidth(fillFraction)
-                                .background(Color(0xFF2E7D32).copy(alpha = 0.35f))
-                        )
+                    if (entry.isDirectory && showGreenBar && fillFraction > 0f) {
+                        Row(modifier = Modifier.matchParentSize()) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxHeight()
+                                    .fillMaxWidth(fillFraction)
+                                    .background(Color(0xFF2E7D32).copy(alpha = 0.35f))
+                            )
+                        }
                     }
                     Row(
                         modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 7.dp),
