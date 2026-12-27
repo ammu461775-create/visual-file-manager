@@ -3,6 +3,7 @@ package com.visualfilemanager.util
 import android.os.Environment
 import android.os.StatFs
 import java.io.File
+import java.io.RandomAccessFile
 import java.util.Locale
 
 data class StorageOverview(
@@ -24,6 +25,12 @@ data class CategoryBucket(
     val files: List<File>
 )
 
+data class ScanProgress(
+    val percent: Int = 0,
+    val currentPath: String = "Preparing scan...",
+    val scannedFiles: Int = 0
+)
+
 object StorageAnalyzer {
 
     private val videoExt = setOf("mp4", "mkv", "avi", "mov", "webm", "3gp")
@@ -37,35 +44,69 @@ object StorageAnalyzer {
         return File(root, ".VFM_Trash").apply { if (!exists()) mkdirs() }
     }
 
-    fun analyze(root: File = Environment.getExternalStorageDirectory()): StorageOverview {
+    fun analyze(
+        root: File = Environment.getExternalStorageDirectory(),
+        onProgress: (ScanProgress) -> Unit = {}
+    ): StorageOverview {
         val stat = StatFs(root.absolutePath)
         val total = stat.totalBytes.coerceAtLeast(1L)
         val free = stat.availableBytes
         val used = (total - free).coerceAtLeast(0L)
         val usedPercent = ((used.toDouble() / total.toDouble()) * 100.0).toInt().coerceIn(0, 100)
 
+        onProgress(ScanProgress(percent = 5, currentPath = root.absolutePath, scannedFiles = 0))
+
         val allFiles = mutableListOf<File>()
         val trashDir = getTrashDir(root)
         val trashFiles = mutableListOf<File>()
 
-        fun walk(dir: File, depth: Int) {
+        val topDirs = root.listFiles()?.filter { it.isDirectory } ?: emptyList()
+        val totalTop = topDirs.size.coerceAtLeast(1)
+
+        fun walk(dir: File, depth: Int, basePercent: Float, spanPercent: Float) {
             if (depth > 8) return
             val children = dir.listFiles() ?: return
+            onProgress(
+                ScanProgress(
+                    percent = basePercent.toInt().coerceIn(5, 75),
+                    currentPath = dir.absolutePath,
+                    scannedFiles = allFiles.size
+                )
+            )
+            val subDirs = children.filter { it.isDirectory }
+            val step = if (subDirs.isNotEmpty()) spanPercent / subDirs.size else 0f
+
             for (f in children) {
                 if (f.absolutePath.startsWith(trashDir.absolutePath)) {
                     if (f.isFile) trashFiles.add(f)
                     continue
                 }
-                if (f.isDirectory) {
-                    if (!f.name.startsWith("Android") || depth < 2) {
-                        walk(f, depth + 1)
-                    }
-                } else if (f.isFile) {
+                if (f.isFile) {
                     allFiles.add(f)
                 }
             }
+            subDirs.forEachIndexed { idx, sub ->
+                if (!sub.name.startsWith("Android") || depth < 1) {
+                    walk(sub, depth + 1, basePercent + (idx * step), step.coerceAtLeast(0.2f))
+                }
+            }
         }
-        walk(root, 0)
+
+        root.listFiles()?.filter { it.isFile }?.let { allFiles.addAll(it) }
+
+        val spanPerTop = 65f / totalTop
+        topDirs.forEachIndexed { idx, dir ->
+            val start = 8f + (idx * spanPerTop)
+            walk(dir, 1, start, spanPerTop)
+        }
+
+        onProgress(
+            ScanProgress(
+                percent = 78,
+                currentPath = "Finding large & duplicate files...",
+                scannedFiles = allFiles.size
+            )
+        )
 
         val large = allFiles.filter { it.length() >= 50L * 1024L * 1024L }
             .sortedByDescending { it.length() }
@@ -75,11 +116,31 @@ object StorageAnalyzer {
             .filter { it.value.size > 1 }
 
         val dupGroups = mutableListOf<List<File>>()
-        for ((_, list) in bySize.entries.take(40)) {
-            val byHash = list.groupBy { FileOps.computeHash(it, "MD5") }
-                .filter { it.value.size > 1 }
-            dupGroups.addAll(byHash.values)
+        val candidateEntries = bySize.entries.take(50)
+        candidateEntries.forEachIndexed { index, (_, list) ->
+            val sample = list.first()
+            onProgress(
+                ScanProgress(
+                    percent = 78 + (((index + 1).toFloat() / candidateEntries.size.coerceAtLeast(1)) * 12f).toInt(),
+                    currentPath = sample.absolutePath,
+                    scannedFiles = allFiles.size
+                )
+            )
+            val byEdge = list.groupBy { quickEdgeSignature(it) }.filter { it.value.size > 1 }
+            for ((_, edgeList) in byEdge) {
+                val byHash = edgeList.groupBy { FileOps.computeHash(it, "MD5") }
+                    .filter { it.value.size > 1 }
+                dupGroups.addAll(byHash.values)
+            }
         }
+
+        onProgress(
+            ScanProgress(
+                percent = 94,
+                currentPath = "Grouping categories...",
+                scannedFiles = allFiles.size
+            )
+        )
 
         val videos = mutableListOf<File>()
         val archives = mutableListOf<File>()
@@ -112,6 +173,14 @@ object StorageAnalyzer {
             CategoryBucket("Recycle bin", trashFiles.sumOf { it.length() }, 0xFF9E9E9E, trashFiles.sortedByDescending { it.length() })
         )
 
+        onProgress(
+            ScanProgress(
+                percent = 100,
+                currentPath = "Scan complete",
+                scannedFiles = allFiles.size
+            )
+        )
+
         return StorageOverview(
             totalBytes = total,
             usedBytes = used,
@@ -123,6 +192,24 @@ object StorageAnalyzer {
             apkFiles = apks.sortedByDescending { it.length() },
             categories = categories
         )
+    }
+
+    private fun quickEdgeSignature(file: File): String {
+        return try {
+            val len = file.length()
+            RandomAccessFile(file, "r").use { raf ->
+                val head = ByteArray(minOf(256L, len).toInt())
+                raf.read(head)
+                val tail = ByteArray(minOf(256L, len).toInt())
+                if (len > 256L) {
+                    raf.seek(len - tail.size)
+                    raf.read(tail)
+                }
+                "${head.contentHashCode()}_${tail.contentHashCode()}"
+            }
+        } catch (_: Exception) {
+            file.absolutePath
+        }
     }
 
     fun moveToRecycleBin(file: File): Boolean {
