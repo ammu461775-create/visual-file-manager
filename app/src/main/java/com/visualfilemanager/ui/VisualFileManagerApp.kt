@@ -257,7 +257,7 @@ fun VisualFileManagerApp() {
 
     BackHandler(enabled = true) {
         when {
-            editorPrefsDialogOrFalse(showEditorPrefsDialog) -> showEditorPrefsDialog = false
+            showEditorPrefsDialog -> showEditorPrefsDialog = false
             showEditorStatsDialog -> showEditorStatsDialog = false
             showEditorInfoDialog -> showEditorInfoDialog = false
             showSaveAsDialog -> showSaveAsDialog = false
@@ -330,6 +330,9 @@ fun VisualFileManagerApp() {
     }
 
     val dialogContainer = MaterialTheme.colorScheme.surfaceContainerHigh
+    val fullScreenDialogProps = remember {
+        DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)
+    }
 
     MaterialTheme(colorScheme = colorScheme) {
         Box(modifier = Modifier.fillMaxSize()) {
@@ -524,7 +527,11 @@ fun VisualFileManagerApp() {
                             )
                             Box {
                                 AssistChip(onClick = { showSortMenu = true }, label = { Text("Sort") })
-                                DropdownMenu(expanded = showSortMenu, onDismissRequest = { showSortMenu = false }) {
+                                DropdownMenu(
+                                    expanded = showSortMenu,
+                                    onDismissRequest = { showSortMenu = false },
+                                    containerColor = dialogContainer
+                                ) {
                                     SortMode.entries.forEach { mode ->
                                         DropdownMenuItem(
                                             text = { Text(mode.label) },
@@ -736,6 +743,9 @@ fun VisualFileManagerApp() {
     // Extract APK Dialog
     if (showExtractApkDialog) {
         ExtractApkDialog(
+            darkTheme = settings.darkTheme,
+            dialogContainer = dialogContainer,
+            dialogProps = fullScreenDialogProps,
             initialExportPath = settings.apkExportPath,
             initialNamePattern = settings.apkNamePattern,
             onSavePreferences = { newPath, newPattern ->
@@ -800,8 +810,13 @@ fun VisualFileManagerApp() {
                     closeEditor()
                 }
             },
-            properties = DialogProperties(usePlatformDefaultWidth = false)
+            properties = fullScreenDialogProps
         ) {
+            val editorBg = if (settings.darkTheme) Color(0xFF121518) else Color.White
+            val gutterBg = if (settings.darkTheme) Color(0xFF1B2025) else Color(0xFFECECEC)
+            val activeStripBg = if (settings.darkTheme) Color(0xFF2B2A14) else Color(0xFFFFF8C5)
+            val editorTextColor = if (settings.darkTheme) Color(0xFFE6EDF3) else Color(0xFF1A1A1A)
+
             Surface(color = MaterialTheme.colorScheme.background, modifier = Modifier.fillMaxSize()) {
                 Column(modifier = Modifier.fillMaxSize()) {
                     TopAppBar(
@@ -877,7 +892,8 @@ fun VisualFileManagerApp() {
                                 }
                                 DropdownMenu(
                                     expanded = editorMenuExpanded,
-                                    onDismissRequest = { editorMenuExpanded = false; fileSubMenuExpanded = false }
+                                    onDismissRequest = { editorMenuExpanded = false; fileSubMenuExpanded = false },
+                                    containerColor = dialogContainer
                                 ) {
                                     DropdownMenuItem(
                                         text = { Text("File ▸") },
@@ -979,12 +995,12 @@ fun VisualFileManagerApp() {
                         }
                     }
 
-                    // Full-height editor body: grey gutter + thin yellow active-line strip + synced scroll
+                    // Full-height editor body: gutter + active-line strip + synced scroll
                     BoxWithConstraints(
                         modifier = Modifier
                             .fillMaxWidth()
                             .weight(1f)
-                            .background(Color.White)
+                            .background(editorBg)
                     ) {
                         val viewportHeight = maxHeight
                         val lineHeightSp = (editorFontSize * 1.35f).sp
@@ -1001,7 +1017,7 @@ fun VisualFileManagerApp() {
                                     modifier = Modifier
                                         .width(42.dp)
                                         .heightIn(min = viewportHeight)
-                                        .background(Color(0xFFECECEC))
+                                        .background(gutterBg)
                                         .padding(top = 6.dp, bottom = 24.dp),
                                     horizontalAlignment = Alignment.End
                                 ) {
@@ -1013,7 +1029,7 @@ fun VisualFileManagerApp() {
                                                 lineHeight = lineHeightSp
                                             ),
                                             fontFamily = FontFamily.Monospace,
-                                            color = if (idx + 1 == cursorLine) Color(0xFF1B5E20) else Color(0xFF757575),
+                                            color = if (idx + 1 == cursorLine) Color(0xFF66BB6A) else Color(0xFF8E99A4),
                                             modifier = Modifier.padding(end = 8.dp)
                                         )
                                     }
@@ -1030,7 +1046,7 @@ fun VisualFileManagerApp() {
                                         .fillMaxWidth()
                                         .offset(y = activeStripOffsetDp + 6.dp)
                                         .height(lineHeightDp)
-                                        .background(Color(0xFFFFF8C5))
+                                        .background(activeStripBg)
                                 )
 
                                 BasicTextField(
@@ -1044,12 +1060,12 @@ fun VisualFileManagerApp() {
                                         editorValue = newVal
                                     },
                                     singleLine = !editorWordWrap,
-                                    cursorBrush = SolidColor(Color(0xFF212121)),
+                                    cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
                                     textStyle = LocalTextStyle.current.copy(
                                         fontFamily = FontFamily.Monospace,
                                         fontSize = editorFontSize.sp,
                                         lineHeight = lineHeightSp,
-                                        color = Color(0xFF1A1A1A)
+                                        color = editorTextColor
                                     ),
                                     modifier = Modifier
                                         .fillMaxSize()
@@ -1359,6 +1375,7 @@ fun VisualFileManagerApp() {
 
     if (showTerminalDialog) {
         TerminalSimulatorDialog(
+            dialogProps = fullScreenDialogProps,
             initialDir = currentDir(),
             onStatus = { msg -> statusMessage = msg; recordActivity("Terminal", msg) },
             onDismiss = { showTerminalDialog = false }
@@ -1439,6 +1456,7 @@ fun VisualFileManagerApp() {
                     LazyColumn(modifier = Modifier.height(300.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         items(filtered) { item ->
                             Surface(
+                                color = MaterialTheme.colorScheme.surfaceContainer,
                                 tonalElevation = 2.dp,
                                 shape = RoundedCornerShape(6.dp),
                                 modifier = Modifier.fillMaxWidth()
@@ -1642,11 +1660,12 @@ fun VisualFileManagerApp() {
     }
 }
 
-private fun editorPrefsDialogOrFalse(value: Boolean): Boolean = value
-
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun ExtractApkDialog(
+    darkTheme: Boolean,
+    dialogContainer: Color,
+    dialogProps: DialogProperties,
     initialExportPath: String,
     initialNamePattern: String,
     onSavePreferences: (String, String) -> Unit,
@@ -1704,136 +1723,146 @@ private fun ExtractApkDialog(
         }
     }
 
-    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-        Surface(color = MaterialTheme.colorScheme.background, modifier = Modifier.fillMaxSize()) {
-            Column(modifier = Modifier.fillMaxSize()) {
-                TopAppBar(
-                    title = {
-                        if (searchOpen) {
-                            OutlinedTextField(
-                                value = query,
-                                onValueChange = { query = it },
-                                placeholder = { Text("Search app / package") },
-                                singleLine = true,
-                                modifier = Modifier.fillMaxWidth()
-                            )
-                        } else {
-                            Text("Extract APK")
-                        }
-                    },
-                    navigationIcon = {
-                        IconButton(onClick = onDismiss) { Icon(Icons.Default.Close, contentDescription = "Back") }
-                    },
-                    actions = {
-                        IconButton(onClick = { searchOpen = !searchOpen; if (!searchOpen) query = "" }) {
-                            Icon(if (searchOpen) Icons.Default.Close else Icons.Default.Search, contentDescription = "Search")
-                        }
-                        Box {
-                            IconButton(onClick = { overflowOpen = true }) {
-                                Icon(Icons.Default.MoreVert, contentDescription = "More")
-                            }
-                            DropdownMenu(expanded = overflowOpen, onDismissRequest = { overflowOpen = false }) {
-                                DropdownMenuItem(
-                                    text = { Text("Sort (${apkSort.label})") },
-                                    onClick = {
-                                        apkSort = when (apkSort) {
-                                            ApkSortMode.NAME -> ApkSortMode.SIZE
-                                            ApkSortMode.SIZE -> ApkSortMode.PACKAGE
-                                            ApkSortMode.PACKAGE -> ApkSortMode.NAME
-                                        }
-                                        overflowOpen = false
-                                    }
-                                )
-                                DropdownMenuItem(
-                                    text = { Text("Select all") },
-                                    onClick = {
-                                        selectedPackages = filteredApps.map { it.packageName }.toSet()
-                                        overflowOpen = false
-                                    }
-                                )
-                                DropdownMenuItem(
-                                    text = { Text("Preferences") },
-                                    onClick = { overflowOpen = false; prefsOpen = true }
-                                )
-                            }
-                        }
-                    }
-                )
+    val scheme = if (darkTheme) darkColorScheme(primary = Color(0xFF66BB6A), surface = Color(0xFF161A1E), background = Color(0xFF101316))
+    else lightColorScheme(primary = Color(0xFF2E7D32))
 
-                TabRow(selectedTabIndex = tabIndex) {
-                    Tab(selected = tabIndex == 0, onClick = { tabIndex = 0 }, text = { Text("USER APP") })
-                    Tab(selected = tabIndex == 1, onClick = { tabIndex = 1 }, text = { Text("SYSTEM APP") })
-                }
-
-                if (selectedPackages.isNotEmpty()) {
-                    Surface(color = MaterialTheme.colorScheme.secondaryContainer) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Text("${selectedPackages.size} selected", fontWeight = FontWeight.Bold)
-                            Row {
-                                TextButton(onClick = { selectedPackages = emptySet() }) { Text("Clear") }
-                                Button(onClick = {
-                                    val chosen = allApps.filter { it.packageName in selectedPackages }
-                                    extractList(chosen)
-                                }) { Text("Extract") }
+    MaterialTheme(colorScheme = scheme) {
+        Dialog(onDismissRequest = onDismiss, properties = dialogProps) {
+            Surface(color = MaterialTheme.colorScheme.background, modifier = Modifier.fillMaxSize()) {
+                Column(modifier = Modifier.fillMaxSize()) {
+                    TopAppBar(
+                        title = {
+                            if (searchOpen) {
+                                OutlinedTextField(
+                                    value = query,
+                                    onValueChange = { query = it },
+                                    placeholder = { Text("Search app / package") },
+                                    singleLine = true,
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                            } else {
+                                Text("Extract APK")
                             }
-                        }
-                    }
-                }
-
-                if (isLoading) {
-                    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        CircularProgressIndicator()
-                    }
-                } else {
-                    LazyColumn(
-                        modifier = Modifier.fillMaxSize().padding(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        items(filteredApps, key = { it.packageName }) { app ->
-                            val checked = app.packageName in selectedPackages
-                            Surface(
-                                tonalElevation = 1.dp,
-                                shape = RoundedCornerShape(8.dp),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clickable {
-                                        selectedPackages = if (checked) selectedPackages - app.packageName else selectedPackages + app.packageName
-                                    }
-                            ) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth().padding(10.dp),
-                                    verticalAlignment = Alignment.CenterVertically
+                        },
+                        navigationIcon = {
+                            IconButton(onClick = onDismiss) { Icon(Icons.Default.Close, contentDescription = "Back") }
+                        },
+                        actions = {
+                            IconButton(onClick = { searchOpen = !searchOpen; if (!searchOpen) query = "" }) {
+                                Icon(if (searchOpen) Icons.Default.Close else Icons.Default.Search, contentDescription = "Search")
+                            }
+                            Box {
+                                IconButton(onClick = { overflowOpen = true }) {
+                                    Icon(Icons.Default.MoreVert, contentDescription = "More")
+                                }
+                                DropdownMenu(
+                                    expanded = overflowOpen,
+                                    onDismissRequest = { overflowOpen = false },
+                                    containerColor = dialogContainer
                                 ) {
-                                    val bmp = remember(app.packageName) {
-                                        app.icon?.toBitmap(96, 96)?.asImageBitmap()
-                                    }
-                                    if (bmp != null) {
-                                        Image(bitmap = bmp, contentDescription = null, modifier = Modifier.size(44.dp))
-                                    } else {
-                                        Icon(Icons.Default.Android, contentDescription = null, modifier = Modifier.size(44.dp))
-                                    }
-                                    Spacer(Modifier.width(10.dp))
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(app.appName, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                        val splitTag = if (app.splitApks.isNotEmpty()) {
-                                            " SPLIT+${StorageScanner.formatSize(app.splitApks.sumOf { it.length() })}"
-                                        } else ""
-                                        Text(
-                                            "${app.versionName}  ${StorageScanner.formatSize(app.sourceApk.length())}$splitTag",
-                                            style = MaterialTheme.typography.bodySmall
-                                        )
-                                        Text(app.packageName, style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                    }
-                                    Checkbox(
-                                        checked = checked,
-                                        onCheckedChange = {
-                                            selectedPackages = if (checked) selectedPackages - app.packageName else selectedPackages + app.packageName
+                                    DropdownMenuItem(
+                                        text = { Text("Sort (${apkSort.label})") },
+                                        onClick = {
+                                            apkSort = when (apkSort) {
+                                                ApkSortMode.NAME -> ApkSortMode.SIZE
+                                                ApkSortMode.SIZE -> ApkSortMode.PACKAGE
+                                                ApkSortMode.PACKAGE -> ApkSortMode.NAME
+                                            }
+                                            overflowOpen = false
                                         }
                                     )
+                                    DropdownMenuItem(
+                                        text = { Text("Select all") },
+                                        onClick = {
+                                            selectedPackages = filteredApps.map { it.packageName }.toSet()
+                                            overflowOpen = false
+                                        }
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text("Preferences") },
+                                        onClick = { overflowOpen = false; prefsOpen = true }
+                                    )
+                                }
+                            }
+                        }
+                    )
+
+                    TabRow(selectedTabIndex = tabIndex) {
+                        Tab(selected = tabIndex == 0, onClick = { tabIndex = 0 }, text = { Text("USER APP") })
+                        Tab(selected = tabIndex == 1, onClick = { tabIndex = 1 }, text = { Text("SYSTEM APP") })
+                    }
+
+                    if (selectedPackages.isNotEmpty()) {
+                        Surface(color = MaterialTheme.colorScheme.secondaryContainer) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text("${selectedPackages.size} selected", fontWeight = FontWeight.Bold)
+                                Row {
+                                    TextButton(onClick = { selectedPackages = emptySet() }) { Text("Clear") }
+                                    Button(onClick = {
+                                        val chosen = allApps.filter { it.packageName in selectedPackages }
+                                        extractList(chosen)
+                                    }) { Text("Extract") }
+                                }
+                            }
+                        }
+                    }
+
+                    if (isLoading) {
+                        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                            CircularProgressIndicator()
+                        }
+                    } else {
+                        LazyColumn(
+                            modifier = Modifier.fillMaxSize().padding(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            items(filteredApps, key = { it.packageName }) { app ->
+                                val checked = app.packageName in selectedPackages
+                                Surface(
+                                    color = MaterialTheme.colorScheme.surface,
+                                    tonalElevation = 1.dp,
+                                    shape = RoundedCornerShape(8.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable {
+                                            selectedPackages = if (checked) selectedPackages - app.packageName else selectedPackages + app.packageName
+                                        }
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth().padding(10.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        val bmp = remember(app.packageName) {
+                                            app.icon?.toBitmap(96, 96)?.asImageBitmap()
+                                        }
+                                        if (bmp != null) {
+                                            Image(bitmap = bmp, contentDescription = null, modifier = Modifier.size(44.dp))
+                                        } else {
+                                            Icon(Icons.Default.Android, contentDescription = null, modifier = Modifier.size(44.dp))
+                                        }
+                                        Spacer(Modifier.width(10.dp))
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(app.appName, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                            val splitTag = if (app.splitApks.isNotEmpty()) {
+                                                " SPLIT+${StorageScanner.formatSize(app.splitApks.sumOf { it.length() })}"
+                                            } else ""
+                                            Text(
+                                                "${app.versionName}  ${StorageScanner.formatSize(app.sourceApk.length())}$splitTag",
+                                                style = MaterialTheme.typography.bodySmall
+                                            )
+                                            Text(app.packageName, style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        }
+                                        Checkbox(
+                                            checked = checked,
+                                            onCheckedChange = {
+                                                selectedPackages = if (checked) selectedPackages - app.packageName else selectedPackages + app.packageName
+                                            }
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -1845,7 +1874,7 @@ private fun ExtractApkDialog(
 
     if (prefsOpen) {
         AlertDialog(
-            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+            containerColor = dialogContainer,
             onDismissRequest = { prefsOpen = false },
             title = { Text("Preferences") },
             text = {
@@ -1888,6 +1917,7 @@ private fun ExtractApkDialog(
 
 @Composable
 private fun TerminalSimulatorDialog(
+    dialogProps: DialogProperties,
     initialDir: File,
     onStatus: (String) -> Unit,
     onDismiss: () -> Unit
@@ -1938,7 +1968,7 @@ private fun TerminalSimulatorDialog(
         }
     }
 
-    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+    Dialog(onDismissRequest = onDismiss, properties = dialogProps) {
         Surface(color = Color.Black, modifier = Modifier.fillMaxSize()) {
             Column(modifier = Modifier.fillMaxSize().padding(10.dp)) {
                 Row(
