@@ -20,6 +20,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.visualfilemanager.util.FileOps
+import com.visualfilemanager.util.ScanProgress
 import com.visualfilemanager.util.StorageAnalyzer
 import com.visualfilemanager.util.StorageOverview
 import com.visualfilemanager.util.StorageScanner
@@ -36,21 +37,50 @@ fun StorageHubScreen(
     var route by remember { mutableStateOf(StorageRoute.MANAGE) }
     var overview by remember { mutableStateOf<StorageOverview?>(null) }
     var isScanning by remember { mutableStateOf(true) }
+    var progress by remember { mutableStateOf(ScanProgress()) }
     var refreshKey by remember { mutableIntStateOf(0) }
     var drillTitle by remember { mutableStateOf("") }
     var drillFiles by remember { mutableStateOf<List<File>>(emptyList()) }
 
     LaunchedEffect(refreshKey) {
         isScanning = true
-        overview = withContext(Dispatchers.IO) { StorageAnalyzer.analyze() }
+        progress = ScanProgress(0, "Starting scan...", 0)
+        overview = withContext(Dispatchers.IO) {
+            StorageAnalyzer.analyze { p ->
+                progress = p
+            }
+        }
         isScanning = false
     }
 
     if (isScanning || overview == null) {
-        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                CircularProgressIndicator()
-                Text("Scanning storage...")
+        Box(modifier = Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(
+                    "Scanning storage... ${progress.percent}%",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold
+                )
+                LinearProgressIndicator(
+                    progress = { (progress.percent / 100f).coerceIn(0f, 1f) },
+                    modifier = Modifier.fillMaxWidth().height(10.dp).clip(RoundedCornerShape(6.dp))
+                )
+                Text(
+                    "Files scanned: ${progress.scannedFiles}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Text(
+                    progress.currentPath,
+                    style = MaterialTheme.typography.labelSmall,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
             }
         }
         return
