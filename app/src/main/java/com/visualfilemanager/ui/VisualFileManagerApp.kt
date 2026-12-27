@@ -1,9 +1,12 @@
 package com.visualfilemanager.ui
 
+import android.app.Activity
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
+import android.widget.Toast
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -67,6 +70,9 @@ fun VisualFileManagerApp() {
     var statusMessage by remember { mutableStateOf("Ready - All MT tools active") }
     var currentTab by remember { mutableIntStateOf(0) } // 0 = Files, 1 = Storage
 
+    var lastBackPressMs by remember { mutableLongStateOf(0L) }
+    var exitToast by remember { mutableStateOf<Toast?>(null) }
+
     val bookmarks = remember(settings.defaultStorageRoot) {
         val root = settings.defaultStorageRoot
         listOf(
@@ -111,6 +117,54 @@ fun VisualFileManagerApp() {
         }
         if (activePane == 0) leftPath = path else rightPath = path
         statusMessage = "Opened ${target.name}"
+    }
+
+    fun normalizePath(path: String): String = File(path).absolutePath.trimEnd('/')
+
+    BackHandler(enabled = true) {
+        when {
+            selectedEntry != null -> selectedEntry = null
+            editorFile != null -> editorFile = null
+            apkReport != null -> apkReport = null
+            hashResult != null -> hashResult = null
+            renameTarget != null -> renameTarget = null
+            showNewFolderDialog -> showNewFolderDialog = false
+            showBatchRenameDialog -> showBatchRenameDialog = false
+            showSettingsDialog -> showSettingsDialog = false
+            showMenuSheet -> showMenuSheet = false
+            showSortMenu -> showSortMenu = false
+            multiSelectMode || selectedPaths.isNotEmpty() -> clearSelection()
+            currentTab == 1 -> currentTab = 0
+            else -> {
+                val activePath = if (activePane == 0) leftPath else rightPath
+                val activeFile = File(activePath)
+                val rootNormalized = normalizePath(settings.defaultStorageRoot)
+                val currentNormalized = normalizePath(activePath)
+                val parentFile = activeFile.parentFile
+
+                if (currentNormalized != rootNormalized && parentFile != null && parentFile.exists()) {
+                    val parentPath = parentFile.absolutePath
+                    if (activePane == 0) leftPath = parentPath else rightPath = parentPath
+                    statusMessage = "Back to ${parentFile.name.ifEmpty { "/" }}"
+                } else {
+                    val now = System.currentTimeMillis()
+                    if (now - lastBackPressMs <= 2000L) {
+                        exitToast?.cancel()
+                        (context as? Activity)?.finish()
+                    } else {
+                        lastBackPressMs = now
+                        exitToast?.cancel()
+                        val toast = Toast.makeText(
+                            context,
+                            "Press back again to exit",
+                            Toast.LENGTH_SHORT
+                        )
+                        exitToast = toast
+                        toast.show()
+                    }
+                }
+            }
+        }
     }
 
     Scaffold(
