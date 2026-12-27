@@ -43,7 +43,7 @@ object SmaliInstructionsData {
             category = "Move",
             syntax = "move-result vAA",
             example = "move-result v0",
-            description = "Pichhle invoke ya filled-new-array ka primitive/int result leta hai."
+            description = "Pichhle invoke ka primitive/int result leta hai."
         ),
         SmaliInstruction(
             opcode = "move-result-object",
