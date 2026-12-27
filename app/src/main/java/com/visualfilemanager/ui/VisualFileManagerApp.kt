@@ -16,6 +16,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
@@ -25,6 +26,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
@@ -110,12 +112,15 @@ fun VisualFileManagerApp() {
     var editorReadOnly by remember { mutableStateOf(false) }
     var editorShowLineNumbers by remember { mutableStateOf(true) }
     var editorFontSize by remember { mutableIntStateOf(15) }
+    var editorCharset by remember { mutableStateOf("UTF-8") }
+    var editorLinebreak by remember { mutableStateOf("Unix-like (LF)") }
     var showEditorSearch by remember { mutableStateOf(false) }
     var editorSearchQuery by remember { mutableStateOf("") }
     var showJumpLineDialog by remember { mutableStateOf(false) }
     var jumpLineInput by remember { mutableStateOf("1") }
     var showSaveAsDialog by remember { mutableStateOf(false) }
     var saveAsNameInput by remember { mutableStateOf("untitled.txt") }
+    var showEditorInfoDialog by remember { mutableStateOf(false) }
     var showEditorStatsDialog by remember { mutableStateOf(false) }
     var showEditorPrefsDialog by remember { mutableStateOf(false) }
     var editorDoubleConfirmExit by remember { mutableStateOf(false) }
@@ -165,12 +170,16 @@ fun VisualFileManagerApp() {
         editorFile = file
         editorValue = TextFieldValue(initial, TextRange(0))
         editorOriginalText = initial
+        editorCharset = "UTF-8"
+        editorLinebreak = if (initial.contains("\r\n")) "Windows (CRLF)" else "Unix-like (LF)"
         undoStack = emptyList()
         redoStack = emptyList()
         editorReadOnly = false
         showEditorSearch = false
         editorSearchQuery = ""
         editorLineActionSheet = false
+        showEditorInfoDialog = false
+        showEditorStatsDialog = false
         isEditorOpen = true
         recordActivity("Editor", "Opened ${file?.name ?: "untitled"}")
     }
@@ -180,6 +189,8 @@ fun VisualFileManagerApp() {
         editorFile = null
         showEditorSearch = false
         editorLineActionSheet = false
+        showEditorInfoDialog = false
+        showEditorStatsDialog = false
     }
 
     LaunchedEffect(Unit) {
@@ -243,6 +254,7 @@ fun VisualFileManagerApp() {
         when {
             editorPrefsDialogOrFalse(showEditorPrefsDialog) -> showEditorPrefsDialog = false
             showEditorStatsDialog -> showEditorStatsDialog = false
+            showEditorInfoDialog -> showEditorInfoDialog = false
             showSaveAsDialog -> showSaveAsDialog = false
             showJumpLineDialog -> showJumpLineDialog = false
             isEditorOpen -> closeEditor()
@@ -759,9 +771,22 @@ fun VisualFileManagerApp() {
                 Column(modifier = Modifier.fillMaxSize()) {
                     TopAppBar(
                         title = {
-                            Column {
-                                Text(fileName, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                Text("$cursorLine:$lineCount  UTF-8", style = MaterialTheme.typography.labelSmall)
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = fileName,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.clickable { showEditorInfoDialog = true }
+                                )
+                                Text(
+                                    text = "$cursorLine:$lineCount $editorCharset",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    modifier = Modifier.padding(end = 8.dp)
+                                )
                             }
                         },
                         navigationIcon = {
@@ -819,6 +844,13 @@ fun VisualFileManagerApp() {
                                         onClick = { fileSubMenuExpanded = !fileSubMenuExpanded }
                                     )
                                     if (fileSubMenuExpanded) {
+                                        DropdownMenuItem(
+                                            text = { Text("  Info") },
+                                            onClick = {
+                                                showEditorInfoDialog = true
+                                                editorMenuExpanded = false; fileSubMenuExpanded = false
+                                            }
+                                        )
                                         DropdownMenuItem(
                                             text = { Text("  Save as") },
                                             onClick = {
@@ -907,10 +939,16 @@ fun VisualFileManagerApp() {
                         }
                     }
 
-                    Row(modifier = Modifier.fillMaxWidth().weight(1f).padding(horizontal = 8.dp)) {
+                    // MT-style borderless editor body (no purple OutlinedTextField border)
+                    Row(modifier = Modifier.fillMaxWidth().weight(1f)) {
                         if (editorShowLineNumbers) {
                             LazyColumn(
-                                modifier = Modifier.width(42.dp).fillMaxHeight().padding(top = 14.dp),
+                                modifier = Modifier
+                                    .width(44.dp)
+                                    .fillMaxHeight()
+                                    .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f))
+                                    .padding(top = 12.dp),
+                                horizontalAlignment = Alignment.End,
                                 verticalArrangement = Arrangement.spacedBy(2.dp)
                             ) {
                                 items(lineCount) { idx ->
@@ -918,12 +956,13 @@ fun VisualFileManagerApp() {
                                         text = "${idx + 1}",
                                         style = MaterialTheme.typography.labelSmall.copy(fontSize = (editorFontSize - 3).sp),
                                         fontFamily = FontFamily.Monospace,
-                                        color = if (idx + 1 == cursorLine) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                                        color = if (idx + 1 == cursorLine) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.padding(end = 8.dp)
                                     )
                                 }
                             }
                         }
-                        OutlinedTextField(
+                        BasicTextField(
                             value = editorValue,
                             readOnly = editorReadOnly,
                             onValueChange = { newVal ->
@@ -934,11 +973,16 @@ fun VisualFileManagerApp() {
                                 editorValue = newVal
                             },
                             singleLine = !editorWordWrap,
+                            cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
                             textStyle = LocalTextStyle.current.copy(
                                 fontFamily = FontFamily.Monospace,
-                                fontSize = editorFontSize.sp
+                                fontSize = editorFontSize.sp,
+                                color = MaterialTheme.colorScheme.onSurface
                             ),
-                            modifier = Modifier.weight(1f).fillMaxHeight()
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxHeight()
+                                .padding(12.dp)
                         )
                     }
 
@@ -1024,6 +1068,66 @@ fun VisualFileManagerApp() {
         }
     }
 
+    // File Info Dialog (Path, Charset, Linebreak + STATISTICS)
+    if (showEditorInfoDialog) {
+        AlertDialog(
+            onDismissRequest = { showEditorInfoDialog = false },
+            title = { Text(editorFile?.name ?: "untitled") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("Path", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+                    Text(editorFile?.absolutePath ?: "untitled")
+                    Text("Charset", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+                    Text(editorCharset)
+                    Text("Linebreak", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+                    Text(editorLinebreak)
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showEditorInfoDialog = false }) { Text("CLOSE") }
+            },
+            dismissButton = {
+                TextButton(onClick = {
+                    showEditorInfoDialog = false
+                    showEditorStatsDialog = true
+                }) { Text("STATISTICS") }
+            }
+        )
+    }
+
+    // Statistics Dialog (Byte, Character, Word, Chinese, Line counts)
+    if (showEditorStatsDialog) {
+        val text = editorValue.text
+        val byteCount = text.toByteArray(Charsets.UTF_8).size
+        val charCount = text.length
+        val wordCount = text.trim().takeIf { it.isNotEmpty() }?.split(Regex("\\s+"))?.size ?: 0
+        val chineseCount = text.count { ch ->
+            Character.UnicodeBlock.of(ch) in listOf(
+                Character.UnicodeBlock.CJK_UNIFIED_IDEOGRAPHS,
+                Character.UnicodeBlock.CJK_UNIFIED_IDEOGRAPHS_EXTENSION_A,
+                Character.UnicodeBlock.CJK_COMPATIBILITY_IDEOGRAPHS
+            )
+        }
+        val lineCountStat = text.split('\n').size
+
+        AlertDialog(
+            onDismissRequest = { showEditorStatsDialog = false },
+            title = { Text("Statistics") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.fillMaxWidth()) {
+                    Text("Byte count: $byteCount")
+                    Text("Character count: $charCount")
+                    Text("Word count : $wordCount")
+                    Text("Chinese count : $chineseCount")
+                    Text("Line count : $lineCountStat")
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showEditorStatsDialog = false }) { Text("CLOSE") }
+            }
+        )
+    }
+
     if (showSaveAsDialog) {
         AlertDialog(
             onDismissRequest = { showSaveAsDialog = false },
@@ -1048,22 +1152,6 @@ fun VisualFileManagerApp() {
                 }) { Text("Save") }
             },
             dismissButton = { TextButton(onClick = { showSaveAsDialog = false }) { Text("Cancel") } }
-        )
-    }
-
-    if (showEditorStatsDialog) {
-        val text = editorValue.text
-        val linesCount = text.split('\n').size
-        AlertDialog(
-            onDismissRequest = { showEditorStatsDialog = false },
-            title = { Text("Statistics") },
-            text = {
-                Text(
-                    "Characters: ${text.length}\nLines: $linesCount\nWords: ${text.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }.size}",
-                    fontFamily = FontFamily.Monospace
-                )
-            },
-            confirmButton = { TextButton(onClick = { showEditorStatsDialog = false }) { Text("OK") } }
         )
     }
 
