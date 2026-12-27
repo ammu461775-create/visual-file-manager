@@ -19,12 +19,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.visualfilemanager.model.FileEntry
 import com.visualfilemanager.model.ManagerSettings
 import com.visualfilemanager.model.PaneMode
+import com.visualfilemanager.util.FileOps
 import com.visualfilemanager.util.StorageScanner
 import java.io.File
 
@@ -36,16 +38,35 @@ fun VisualFileManagerApp() {
     var leftPath by remember { mutableStateOf(settings.defaultStorageRoot) }
     var rightPath by remember { mutableStateOf("${settings.defaultStorageRoot}/Download") }
     var activePane by remember { mutableIntStateOf(0) }
+    var refreshTrigger by remember { mutableIntStateOf(0) }
+    var searchQuery by remember { mutableStateOf("") }
+
     var showMenuSheet by remember { mutableStateOf(false) }
     var showSettingsDialog by remember { mutableStateOf(false) }
-    var statusMessage by remember { mutableStateOf("Ready - MT Manager style layout") }
+    var selectedEntry by remember { mutableStateOf<FileEntry?>(null) }
+    var editorFile by remember { mutableStateOf<File?>(null) }
+    var editorText by remember { mutableStateOf("") }
+    var archiveEntries by remember { mutableStateOf<Pair<File, List<String>>?>(null) }
+    var hashResult by remember { mutableStateOf<Pair<String, String>?>(null) }
+    var renameTarget by remember { mutableStateOf<File?>(null) }
+    var renameInput by remember { mutableStateOf("") }
+    var showNewFolderDialog by remember { mutableStateOf(false) }
+    var newFolderName by remember { mutableStateOf("") }
+    var showBatchRenameDialog by remember { mutableStateOf(false) }
+    var batchPrefix by remember { mutableStateOf("VFM_") }
+    var statusMessage by remember { mutableStateOf("Ready - All MT tools active") }
 
-    val leftItems = remember(leftPath, settings.showHiddenFiles) {
+    val leftItems = remember(leftPath, settings.showHiddenFiles, refreshTrigger, searchQuery) {
         StorageScanner.scanDirectory(File(leftPath), settings.showHiddenFiles)
+            .filter { searchQuery.isBlank() || it.name.contains(searchQuery, ignoreCase = true) }
     }
-    val rightItems = remember(rightPath, settings.showHiddenFiles) {
+    val rightItems = remember(rightPath, settings.showHiddenFiles, refreshTrigger, searchQuery) {
         StorageScanner.scanDirectory(File(rightPath), settings.showHiddenFiles)
+            .filter { searchQuery.isBlank() || it.name.contains(searchQuery, ignoreCase = true) }
     }
+
+    fun currentDir(): File = File(if (activePane == 0) leftPath else rightPath)
+    fun oppositeDir(): File = File(if (activePane == 0) rightPath else leftPath)
 
     Scaffold(
         topBar = {
@@ -57,14 +78,17 @@ fun VisualFileManagerApp() {
                     }
                 },
                 actions = {
+                    IconButton(onClick = { showNewFolderDialog = true }) {
+                        Icon(Icons.Default.CreateNewFolder, contentDescription = "New Folder")
+                    }
                     IconButton(
                         onClick = {
-                            val nextMode = if (settings.paneMode == PaneMode.DUAL) PaneMode.SINGLE else PaneMode.DUAL
-                            settings = settings.copy(paneMode = nextMode)
+                            val next = if (settings.paneMode == PaneMode.DUAL) PaneMode.SINGLE else PaneMode.DUAL
+                            settings = settings.copy(paneMode = next)
                         }
                     ) {
                         Icon(
-                            imageVector = if (settings.paneMode == PaneMode.DUAL) Icons.Default.ViewStream else Icons.Default.VerticalSplit,
+                            if (settings.paneMode == PaneMode.DUAL) Icons.Default.ViewStream else Icons.Default.VerticalSplit,
                             contentDescription = "Toggle Single/Dual Pane"
                         )
                     }
@@ -77,7 +101,7 @@ fun VisualFileManagerApp() {
         bottomBar = {
             Surface(tonalElevation = 2.dp) {
                 Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp)) {
-                    Text(statusMessage, style = MaterialTheme.typography.bodySmall, maxLines = 1)
+                    Text(statusMessage, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     if (settings.paneMode == PaneMode.DUAL) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text("Split:", style = MaterialTheme.typography.labelSmall)
@@ -95,17 +119,18 @@ fun VisualFileManagerApp() {
         Column(modifier = Modifier.fillMaxSize().padding(padding)) {
             Row(
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
                 FilterChip(
                     selected = settings.paneMode == PaneMode.SINGLE,
                     onClick = { settings = settings.copy(paneMode = PaneMode.SINGLE) },
-                    label = { Text("Single Pane") }
+                    label = { Text("Single") }
                 )
                 FilterChip(
                     selected = settings.paneMode == PaneMode.DUAL,
                     onClick = { settings = settings.copy(paneMode = PaneMode.DUAL) },
-                    label = { Text("Dual Pane") }
+                    label = { Text("Dual") }
                 )
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                     AssistChip(
@@ -118,6 +143,13 @@ fun VisualFileManagerApp() {
                         label = { Text("All Files") }
                     )
                 }
+                OutlinedTextField(
+                    value = searchQuery,
+                    onValueChange = { searchQuery = it },
+                    placeholder = { Text("Search") },
+                    singleLine = true,
+                    modifier = Modifier.weight(1f).height(48.dp)
+                )
             }
 
             if (settings.paneMode == PaneMode.SINGLE) {
@@ -126,39 +158,29 @@ fun VisualFileManagerApp() {
                     currentPath = if (activePane == 0) leftPath else rightPath,
                     items = if (activePane == 0) leftItems else rightItems,
                     showGreenBar = settings.showGreenStorageBar,
-                    onNavigate = { newPath ->
-                        if (activePane == 0) leftPath = newPath else rightPath = newPath
-                    },
-                    onAction = { entry ->
-                        statusMessage = "Selected: ${entry.name} (${StorageScanner.formatSize(entry.sizeBytes)})"
-                    },
+                    onNavigate = { newPath -> if (activePane == 0) leftPath = newPath else rightPath = newPath },
+                    onAction = { entry -> selectedEntry = entry },
                     modifier = Modifier.fillMaxSize()
                 )
             } else {
                 Row(modifier = Modifier.fillMaxSize()) {
                     FilePane(
-                        title = "Left Pane",
+                        title = "Left",
                         currentPath = leftPath,
                         items = leftItems,
                         showGreenBar = settings.showGreenStorageBar,
                         onNavigate = { leftPath = it; activePane = 0 },
-                        onAction = { entry ->
-                            activePane = 0
-                            statusMessage = "L: ${entry.name} (${StorageScanner.formatSize(entry.sizeBytes)})"
-                        },
+                        onAction = { entry -> activePane = 0; selectedEntry = entry },
                         modifier = Modifier.weight(settings.dualSplitRatio).fillMaxHeight()
                     )
                     VerticalDivider()
                     FilePane(
-                        title = "Right Pane",
+                        title = "Right",
                         currentPath = rightPath,
                         items = rightItems,
                         showGreenBar = settings.showGreenStorageBar,
                         onNavigate = { rightPath = it; activePane = 1 },
-                        onAction = { entry ->
-                            activePane = 1
-                            statusMessage = "R: ${entry.name} (${StorageScanner.formatSize(entry.sizeBytes)})"
-                        },
+                        onAction = { entry -> activePane = 1; selectedEntry = entry },
                         modifier = Modifier.weight((1f - settings.dualSplitRatio).coerceAtLeast(0.25f)).fillMaxHeight()
                     )
                 }
@@ -166,20 +188,87 @@ fun VisualFileManagerApp() {
         }
     }
 
+    // File Action Sheet (Copy, Move, Rename, Delete, Edit, Inspect APK/ZIP, Hash)
+    selectedEntry?.let { entry ->
+        val file = entry.file
+        val isArchive = file.extension.lowercase() in listOf("apk", "zip", "jar", "obb")
+        ModalBottomSheet(onDismissRequest = { selectedEntry = null }) {
+            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(entry.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                Text(
+                    "${StorageScanner.formatSize(entry.sizeBytes)} • ${entry.percentOfParent.toInt()}%",
+                    style = MaterialTheme.typography.bodySmall
+                )
+                HorizontalDivider()
+                MenuActionRow("Copy to other pane (${oppositeDir().name})") {
+                    val ok = FileOps.copyItem(file, oppositeDir())
+                    statusMessage = if (ok) "Copied ${file.name}" else "Copy failed"
+                    refreshTrigger++
+                    selectedEntry = null
+                }
+                MenuActionRow("Move to other pane (${oppositeDir().name})") {
+                    val ok = FileOps.moveItem(file, oppositeDir())
+                    statusMessage = if (ok) "Moved ${file.name}" else "Move failed"
+                    refreshTrigger++
+                    selectedEntry = null
+                }
+                MenuActionRow("Rename") {
+                    renameTarget = file
+                    renameInput = file.name
+                    selectedEntry = null
+                }
+                if (file.isFile) {
+                    MenuActionRow("Open in Text / Code Editor") {
+                        editorFile = file
+                        editorText = FileOps.readTextSafe(file)
+                        selectedEntry = null
+                    }
+                    if (isArchive) {
+                        MenuActionRow("Inspect APK / ZIP Contents") {
+                            archiveEntries = file to FileOps.listArchiveEntries(file)
+                            selectedEntry = null
+                        }
+                        MenuActionRow("Extract Archive to Other Pane") {
+                            val outDir = File(oppositeDir(), file.nameWithoutExtension)
+                            val ok = FileOps.extractArchive(file, outDir)
+                            statusMessage = if (ok) "Extracted to ${outDir.name}" else "Extract failed"
+                            refreshTrigger++
+                            selectedEntry = null
+                        }
+                    }
+                    MenuActionRow("Calculate MD5 / SHA-256") {
+                        val md5 = FileOps.computeHash(file, "MD5")
+                        val sha = FileOps.computeHash(file, "SHA-256")
+                        hashResult = file.name to "MD5: $md5\n\nSHA-256: $sha"
+                        selectedEntry = null
+                    }
+                }
+                MenuActionRow("Delete") {
+                    val ok = FileOps.deleteItem(file)
+                    statusMessage = if (ok) "Deleted ${file.name}" else "Delete failed"
+                    refreshTrigger++
+                    selectedEntry = null
+                }
+            }
+        }
+    }
+
+    // MT Manager Menu Sheet
     if (showMenuSheet) {
         ModalBottomSheet(onDismissRequest = { showMenuSheet = false }) {
             Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("MT Manager Menu", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                MenuActionRow("APK Tools (Manifest / DEX / Sign Placeholder)") {
-                    statusMessage = "APK Tools module queued for full Smali/ARSC integration"
+                MenuActionRow("New Folder in Active Pane") {
                     showMenuSheet = false
+                    showNewFolderDialog = true
                 }
-                MenuActionRow("Batch Rename & Hash Check") {
-                    statusMessage = "Batch Rename ready"
+                MenuActionRow("Batch Rename Files in Active Pane") {
                     showMenuSheet = false
+                    showBatchRenameDialog = true
                 }
-                MenuActionRow("Archive Extractor (ZIP / APK / JAR)") {
-                    statusMessage = "Archive tool ready"
+                MenuActionRow("Refresh Storage View") {
+                    refreshTrigger++
+                    statusMessage = "Refreshed both panes"
                     showMenuSheet = false
                 }
                 MenuActionRow("Settings & Pane Controls") {
@@ -190,6 +279,123 @@ fun VisualFileManagerApp() {
         }
     }
 
+    // Built-in Text / Code Editor Dialog
+    editorFile?.let { file ->
+        AlertDialog(
+            onDismissRequest = { editorFile = null },
+            title = { Text("Editor: ${file.name}") },
+            text = {
+                OutlinedTextField(
+                    value = editorText,
+                    onValueChange = { editorText = it },
+                    textStyle = LocalTextStyle.current.copy(fontFamily = FontFamily.Monospace),
+                    modifier = Modifier.fillMaxWidth().height(300.dp)
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    val ok = FileOps.writeTextSafe(file, editorText)
+                    statusMessage = if (ok) "Saved ${file.name}" else "Save failed"
+                    refreshTrigger++
+                    editorFile = null
+                }) { Text("Save") }
+            },
+            dismissButton = {
+                TextButton(onClick = { editorFile = null }) { Text("Close") }
+            }
+        )
+    }
+
+    // Archive / APK Viewer Dialog
+    archiveEntries?.let { (file, list) ->
+        AlertDialog(
+            onDismissRequest = { archiveEntries = null },
+            title = { Text("Archive: ${file.name}") },
+            text = {
+                LazyColumn(modifier = Modifier.height(300.dp)) {
+                    items(list) { line ->
+                        Text(line, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(vertical = 2.dp))
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { archiveEntries = null }) { Text("Close") }
+            }
+        )
+    }
+
+    // Hash Result Dialog
+    hashResult?.let { (name, hashes) ->
+        AlertDialog(
+            onDismissRequest = { hashResult = null },
+            title = { Text("Hashes: $name") },
+            text = { Text(hashes, style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace) },
+            confirmButton = { TextButton(onClick = { hashResult = null }) { Text("OK") } }
+        )
+    }
+
+    // Rename Dialog
+    renameTarget?.let { target ->
+        AlertDialog(
+            onDismissRequest = { renameTarget = null },
+            title = { Text("Rename") },
+            text = {
+                OutlinedTextField(value = renameInput, onValueChange = { renameInput = it }, singleLine = true)
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    val ok = FileOps.renameItem(target, renameInput)
+                    statusMessage = if (ok) "Renamed to $renameInput" else "Rename failed"
+                    refreshTrigger++
+                    renameTarget = null
+                }) { Text("Rename") }
+            },
+            dismissButton = { TextButton(onClick = { renameTarget = null }) { Text("Cancel") } }
+        )
+    }
+
+    // New Folder Dialog
+    if (showNewFolderDialog) {
+        AlertDialog(
+            onDismissRequest = { showNewFolderDialog = false },
+            title = { Text("New Folder") },
+            text = {
+                OutlinedTextField(value = newFolderName, onValueChange = { newFolderName = it }, singleLine = true)
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    val ok = FileOps.createFolder(currentDir(), newFolderName)
+                    statusMessage = if (ok) "Created $newFolderName" else "Failed to create folder"
+                    newFolderName = ""
+                    refreshTrigger++
+                    showNewFolderDialog = false
+                }) { Text("Create") }
+            },
+            dismissButton = { TextButton(onClick = { showNewFolderDialog = false }) { Text("Cancel") } }
+        )
+    }
+
+    // Batch Rename Dialog
+    if (showBatchRenameDialog) {
+        AlertDialog(
+            onDismissRequest = { showBatchRenameDialog = false },
+            title = { Text("Batch Rename Prefix") },
+            text = {
+                OutlinedTextField(value = batchPrefix, onValueChange = { batchPrefix = it }, singleLine = true)
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    val count = FileOps.batchRenamePrefix(currentDir(), batchPrefix)
+                    statusMessage = "Renamed $count files"
+                    refreshTrigger++
+                    showBatchRenameDialog = false
+                }) { Text("Apply") }
+            },
+            dismissButton = { TextButton(onClick = { showBatchRenameDialog = false }) { Text("Cancel") } }
+        )
+    }
+
+    // Settings Dialog
     if (showSettingsDialog) {
         AlertDialog(
             onDismissRequest = { showSettingsDialog = false },
@@ -296,6 +502,11 @@ private fun FilePane(
                                 style = MaterialTheme.typography.labelSmall,
                                 color = if (entry.isDirectory) Color(0xFF1B5E20) else MaterialTheme.colorScheme.onSurfaceVariant
                             )
+                        }
+                        if (entry.isDirectory) {
+                            IconButton(onClick = { onAction(entry) }, modifier = Modifier.size(28.dp)) {
+                                Icon(Icons.Default.MoreVert, contentDescription = "Folder Options", modifier = Modifier.size(16.dp))
+                            }
                         }
                     }
                 }
