@@ -1,5 +1,10 @@
 package com.visualfilemanager.util
 
+import android.content.Context
+import android.content.pm.ApplicationInfo
+import android.content.pm.PackageManager
+import android.graphics.drawable.Drawable
+import android.os.Build
 import java.io.BufferedInputStream
 import java.io.BufferedOutputStream
 import java.io.File
@@ -18,6 +23,18 @@ data class ApkInspectionReport(
     val hasResourcesArsc: Boolean,
     val hasSignatureMetaInf: Boolean,
     val topEntries: List<String>
+)
+
+data class InstalledApkInfo(
+    val appName: String,
+    val packageName: String,
+    val versionName: String,
+    val versionCode: Long,
+    val isSystemApp: Boolean,
+    val sourceApk: File,
+    val splitApks: List<File>,
+    val totalBytes: Long,
+    val icon: Drawable?
 )
 
 object FileOps {
@@ -229,12 +246,106 @@ object FileOps {
         }
     }
 
-    fun writeTextSafe(file: File, content: String): Boolean {
+    fun writeTextSafe(file: File, content: String, createBackup: Boolean = false): Boolean {
         return try {
+            if (createBackup && file.exists()) {
+                val bak = File(file.parentFile, "${file.name}.bak")
+                file.copyTo(bak, overwrite = true)
+            }
             file.writeText(content, Charsets.UTF_8)
             true
         } catch (_: Exception) {
             false
+        }
+    }
+
+    fun listInstalledApks(context: Context): List<InstalledApkInfo> {
+        val pm = context.packageManager
+        val apps = try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                pm.getInstalledApplications(PackageManager.ApplicationInfoFlags.of(0L))
+            } else {
+                @Suppress("DEPRECATION")
+                pm.getInstalledApplications(0)
+            }
+        } catch (_: Exception) {
+            emptyList()
+        }
+
+        return apps.mapNotNull { app ->
+            val src = File(app.sourceDir ?: return@mapNotNull null)
+            if (!src.exists()) return@mapNotNull null
+
+            val splits = app.splitSourceDirs
+                ?.mapNotNull { path -> File(path).takeIf { it.exists() } }
+                ?: emptyList()
+
+            val pkgInfo = try {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    pm.getPackageInfo(app.packageName, PackageManager.PackageInfoFlags.of(0L))
+                } else {
+                    @Suppress("DEPRECATION")
+                    pm.getPackageInfo(app.packageName, 0)
+                }
+            } catch (_: Exception) {
+                null
+            }
+
+            val versionCode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                pkgInfo?.longVersionCode ?: 0L
+            } else {
+                @Suppress("DEPRECATION")
+                pkgInfo?.versionCode?.toLong() ?: 0L
+            }
+
+            val isSystem = (app.flags and ApplicationInfo.FLAG_SYSTEM) != 0 ||
+                (app.flags and ApplicationInfo.FLAG_UPDATED_SYSTEM_APP) != 0
+
+            val totalBytes = src.length() + splits.sumOf { it.length() }
+
+            InstalledApkInfo(
+                appName = pm.getApplicationLabel(app).toString(),
+                packageName = app.packageName,
+                versionName = pkgInfo?.versionName ?: "1.0",
+                versionCode = versionCode,
+                isSystemApp = isSystem,
+                sourceApk = src,
+                splitApks = splits,
+                totalBytes = totalBytes,
+                icon = try { pm.getApplicationIcon(app) } catch (_: Exception) { null }
+            )
+        }.sortedBy { it.appName.lowercase() }
+    }
+
+    fun extractApk(
+        apkInfo: InstalledApkInfo,
+        destDir: File,
+        namePattern: String,
+        includeSplits: Boolean = true
+    ): Result<File> {
+        return try {
+            destDir.mkdirs()
+            val safeAppName = apkInfo.appName.replace(Regex("[\\\\/:*?\"<>|]"), "_").trim()
+            val baseName = namePattern
+                .replace("{A}", safeAppName.ifBlank { apkInfo.packageName })
+                .replace("{P}", apkInfo.packageName)
+                .replace("{V}", apkInfo.versionName)
+                .replace("{C}", apkInfo.versionCode.toString())
+                .ifBlank { apkInfo.packageName }
+
+            val outApk = File(destDir, "$baseName.apk")
+            apkInfo.sourceApk.copyTo(outApk, overwrite = true)
+
+            if (includeSplits && apkInfo.splitApks.isNotEmpty()) {
+                val splitFolder = File(destDir, "${baseName}_splits")
+                splitFolder.mkdirs()
+                apkInfo.splitApks.forEach { split ->
+                    split.copyTo(File(splitFolder, split.name), overwrite = true)
+                }
+            }
+            Result.success(outApk)
+        } catch (e: Exception) {
+            Result.failure(e)
         }
     }
 }
