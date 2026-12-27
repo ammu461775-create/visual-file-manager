@@ -106,7 +106,7 @@ fun VisualFileManagerApp() {
     var showStoragePermDialog by remember { mutableStateOf(false) }
     var selectedEntry by remember { mutableStateOf<FileEntry?>(null) }
 
-    // Text Editor state (dedicated isEditorOpen fixes Untitled not opening)
+    // Text Editor state
     var isEditorOpen by remember { mutableStateOf(false) }
     var editorFile by remember { mutableStateOf<File?>(null) }
     var editorValue by remember { mutableStateOf(TextFieldValue("")) }
@@ -155,7 +155,7 @@ fun VisualFileManagerApp() {
     var showBatchRenameDialog by remember { mutableStateOf(false) }
     var batchPrefix by remember { mutableStateOf("VFM_") }
     var statusMessage by remember { mutableStateOf("Ready") }
-    var currentTab by remember { mutableIntStateOf(0) } // 0 = Files, 1 = Storage
+    var currentTab by remember { mutableIntStateOf(0) }
 
     var lastBackPressMs by remember { mutableLongStateOf(0L) }
     var exitToast by remember { mutableStateOf<Toast?>(null) }
@@ -796,17 +796,18 @@ fun VisualFileManagerApp() {
                                 Text(
                                     text = fileName,
                                     maxLines = 1,
+                                    softWrap = false,
                                     overflow = TextOverflow.Ellipsis,
                                     modifier = Modifier
-                                        .weight(1f)
+                                        .weight(1f, fill = false)
                                         .clickable { showEditorInfoDialog = true }
                                 )
-                                Spacer(Modifier.width(8.dp))
+                                Spacer(Modifier.width(6.dp))
                                 Text(
                                     text = "$cursorLine:$lineCount $editorCharset",
                                     style = MaterialTheme.typography.labelSmall,
                                     maxLines = 1,
-                                    modifier = Modifier.padding(end = 8.dp)
+                                    softWrap = false
                                 )
                             }
                         },
@@ -960,12 +961,18 @@ fun VisualFileManagerApp() {
                         }
                     }
 
-                    // MT-style synced-scroll borderless editor + right-side draggable fast-scroll patti
-                    Box(
+                    // Full-height editor body: grey gutter + thin yellow active-line strip + synced scroll
+                    BoxWithConstraints(
                         modifier = Modifier
                             .fillMaxWidth()
                             .weight(1f)
+                            .background(Color.White)
                     ) {
+                        val viewportHeight = maxHeight
+                        val lineHeightSp = (editorFontSize * 1.35f).sp
+                        val lineHeightDp = with(LocalDensity.current) { lineHeightSp.toDp() }
+                        val activeStripOffsetDp = ((cursorLine - 1).coerceAtLeast(0) * lineHeightDp.value).dp
+
                         Row(
                             modifier = Modifier
                                 .fillMaxSize()
@@ -974,9 +981,10 @@ fun VisualFileManagerApp() {
                             if (editorShowLineNumbers) {
                                 Column(
                                     modifier = Modifier
-                                        .width(44.dp)
-                                        .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f))
-                                        .padding(top = 12.dp, bottom = 24.dp),
+                                        .width(42.dp)
+                                        .heightIn(min = viewportHeight)
+                                        .background(Color(0xFFECECEC))
+                                        .padding(top = 6.dp, bottom = 24.dp),
                                     horizontalAlignment = Alignment.End
                                 ) {
                                     for (idx in 0 until lineCount) {
@@ -984,41 +992,52 @@ fun VisualFileManagerApp() {
                                             text = "${idx + 1}",
                                             style = MaterialTheme.typography.labelSmall.copy(
                                                 fontSize = (editorFontSize - 3).sp,
-                                                lineHeight = (editorFontSize * 1.35f).sp
+                                                lineHeight = lineHeightSp
                                             ),
                                             fontFamily = FontFamily.Monospace,
-                                            color = if (idx + 1 == cursorLine) {
-                                                MaterialTheme.colorScheme.primary
-                                            } else {
-                                                MaterialTheme.colorScheme.onSurfaceVariant
-                                            },
+                                            color = if (idx + 1 == cursorLine) Color(0xFF1B5E20) else Color(0xFF757575),
                                             modifier = Modifier.padding(end = 8.dp)
                                         )
                                     }
                                 }
                             }
-                            BasicTextField(
-                                value = editorValue,
-                                readOnly = editorReadOnly,
-                                onValueChange = { newVal ->
-                                    if (newVal.text != editorValue.text) {
-                                        undoStack = (undoStack + editorValue.text).takeLast(50)
-                                        redoStack = emptyList()
-                                    }
-                                    editorValue = newVal
-                                },
-                                singleLine = !editorWordWrap,
-                                cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-                                textStyle = LocalTextStyle.current.copy(
-                                    fontFamily = FontFamily.Monospace,
-                                    fontSize = editorFontSize.sp,
-                                    lineHeight = (editorFontSize * 1.35f).sp,
-                                    color = MaterialTheme.colorScheme.onSurface
-                                ),
+
+                            Box(
                                 modifier = Modifier
                                     .weight(1f)
-                                    .padding(start = 12.dp, end = 22.dp, top = 12.dp, bottom = 24.dp)
-                            )
+                                    .heightIn(min = viewportHeight)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .offset(y = activeStripOffsetDp + 6.dp)
+                                        .height(lineHeightDp)
+                                        .background(Color(0xFFFFF8C5))
+                                )
+
+                                BasicTextField(
+                                    value = editorValue,
+                                    readOnly = editorReadOnly,
+                                    onValueChange = { newVal ->
+                                        if (newVal.text != editorValue.text) {
+                                            undoStack = (undoStack + editorValue.text).takeLast(50)
+                                            redoStack = emptyList()
+                                        }
+                                        editorValue = newVal
+                                    },
+                                    singleLine = !editorWordWrap,
+                                    cursorBrush = SolidColor(Color(0xFF212121)),
+                                    textStyle = LocalTextStyle.current.copy(
+                                        fontFamily = FontFamily.Monospace,
+                                        fontSize = editorFontSize.sp,
+                                        lineHeight = lineHeightSp,
+                                        color = Color(0xFF1A1A1A)
+                                    ),
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .padding(start = 8.dp, end = 20.dp, top = 6.dp, bottom = 24.dp)
+                                )
+                            }
                         }
 
                         val maxScroll = editorScrollState.maxValue
@@ -1045,7 +1064,7 @@ fun VisualFileManagerApp() {
                                         .width(8.dp)
                                         .height(thumbHeightDp)
                                         .clip(RoundedCornerShape(4.dp))
-                                        .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.72f))
+                                        .background(Color(0xFF9E9E9E).copy(alpha = 0.78f))
                                         .pointerInput(maxScroll, travelPx) {
                                             var accumPx = fraction * travelPx
                                             detectVerticalDragGestures(
@@ -1146,7 +1165,7 @@ fun VisualFileManagerApp() {
         }
     }
 
-    // File Info Dialog (Path, Charset, Linebreak + STATISTICS)
+    // File Info Dialog
     if (showEditorInfoDialog) {
         AlertDialog(
             onDismissRequest = { showEditorInfoDialog = false },
@@ -1173,7 +1192,7 @@ fun VisualFileManagerApp() {
         )
     }
 
-    // Statistics Dialog (Byte, Character, Word, Chinese, Line counts)
+    // Statistics Dialog
     if (showEditorStatsDialog) {
         val text = editorValue.text
         val byteCount = text.toByteArray(Charsets.UTF_8).size
@@ -1583,7 +1602,7 @@ private fun ExtractApkDialog(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
-    var tabIndex by remember { mutableIntStateOf(0) } // 0 = USER APP, 1 = SYSTEM APP
+    var tabIndex by remember { mutableIntStateOf(0) }
     var allApps by remember { mutableStateOf<List<InstalledApkInfo>>(emptyList()) }
     var isLoading by remember { mutableStateOf(true) }
     var searchOpen by remember { mutableStateOf(false) }
