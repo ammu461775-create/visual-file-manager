@@ -22,5 +22,10 @@ data class ManagerSettings(
     val showGreenStorageBar: Boolean = true,
     val autoSignApk: Boolean = true,
     val rootModeRequested: Boolean = false,
-    val defaultStorageRoot: String = "/storage/emulated/0"
+    val defaultStorageRoot: String = "/storage/emulated/0",
+    val darkTheme: Boolean = false,
+    val apkExportPath: String = "/storage/emulated/0/VisualFileManager/apks",
+    val apkNamePattern: String = "{A}_{V}",
+    val createBackupOnSave: Boolean = true,
+    val showTerminalTip: Boolean = true
 )
