@@ -34,6 +34,7 @@ import com.visualfilemanager.util.FileOps
 import com.visualfilemanager.util.SortMode
 import com.visualfilemanager.util.StorageScanner
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
 import java.io.File
 
@@ -82,11 +83,19 @@ fun VisualFileManagerApp() {
     LaunchedEffect(leftPath, settings.showHiddenFiles, refreshTrigger, searchQuery, sortMode) {
         isScanningLeft = true
         val query = searchQuery
-        val scanned = withContext(Dispatchers.IO) {
-            StorageScanner.scanDirectory(File(leftPath), settings.showHiddenFiles, sortMode)
+        val currentSort = sortMode
+        val fastEntries = withContext(Dispatchers.IO) {
+            StorageScanner.listDirectoryFast(File(leftPath), settings.showHiddenFiles, currentSort)
                 .filter { query.isBlank() || it.name.contains(query, ignoreCase = true) }
         }
-        leftItems = scanned
+        if (!isActive) return@LaunchedEffect
+        leftItems = fastEntries
+
+        val sizedEntries = withContext(Dispatchers.IO) {
+            StorageScanner.computeSizesForEntries(fastEntries, currentSort) { isActive }
+        }
+        if (!isActive) return@LaunchedEffect
+        leftItems = sizedEntries
         isScanningLeft = false
     }
 
@@ -94,11 +103,19 @@ fun VisualFileManagerApp() {
         if (settings.paneMode != PaneMode.DUAL && activePane != 1) return@LaunchedEffect
         isScanningRight = true
         val query = searchQuery
-        val scanned = withContext(Dispatchers.IO) {
-            StorageScanner.scanDirectory(File(rightPath), settings.showHiddenFiles, sortMode)
+        val currentSort = sortMode
+        val fastEntries = withContext(Dispatchers.IO) {
+            StorageScanner.listDirectoryFast(File(rightPath), settings.showHiddenFiles, currentSort)
                 .filter { query.isBlank() || it.name.contains(query, ignoreCase = true) }
         }
-        rightItems = scanned
+        if (!isActive) return@LaunchedEffect
+        rightItems = fastEntries
+
+        val sizedEntries = withContext(Dispatchers.IO) {
+            StorageScanner.computeSizesForEntries(fastEntries, currentSort) { isActive }
+        }
+        if (!isActive) return@LaunchedEffect
+        rightItems = sizedEntries
         isScanningRight = false
     }
 
