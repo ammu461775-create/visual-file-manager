@@ -344,13 +344,36 @@ fun VisualFileManagerApp() {
                 topBar = {
                     TopAppBar(
                         title = {
-                            Text(
-                                text = if (currentTab == 0) "VFM" else "Storage",
-                                maxLines = 1,
-                                softWrap = false,
-                                overflow = TextOverflow.Ellipsis,
-                                fontWeight = FontWeight.SemiBold
-                            )
+                            if (currentTab == 0) {
+                                Column(verticalArrangement = Arrangement.Center) {
+                                    Text(
+                                        text = "Visual File",
+                                        fontSize = 14.sp,
+                                        lineHeight = 15.sp,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        overflow = TextOverflow.Ellipsis,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                    Text(
+                                        text = "Manager",
+                                        fontSize = 13.sp,
+                                        lineHeight = 14.sp,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        overflow = TextOverflow.Ellipsis,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                }
+                            } else {
+                                Text(
+                                    text = "Storage",
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
                         },
                         navigationIcon = {
                             IconButton(onClick = { showMenuSheet = true }) {
