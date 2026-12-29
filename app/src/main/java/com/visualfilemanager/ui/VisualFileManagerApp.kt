@@ -106,6 +106,11 @@ fun VisualFileManagerApp() {
     var showStoragePermDialog by remember { mutableStateOf(false) }
     var selectedEntry by remember { mutableStateOf<FileEntry?>(null) }
 
+    // Direct open viewers state
+    var imageViewerFile by remember { mutableStateOf<File?>(null) }
+    var videoPlayerFile by remember { mutableStateOf<File?>(null) }
+    var archiveExtractTarget by remember { mutableStateOf<FileEntry?>(null) }
+
     // Text Editor state
     var isEditorOpen by remember { mutableStateOf(false) }
     var editorFile by remember { mutableStateOf<File?>(null) }
@@ -189,6 +194,34 @@ fun VisualFileManagerApp() {
         recordActivity("Editor", "Opened ${file?.name ?: "untitled"}")
     }
 
+    fun handleOpenFile(entry: FileEntry) {
+        val file = entry.file
+        when (file.extension.lowercase()) {
+            "jpg", "jpeg", "png", "webp", "gif", "bmp", "heic" -> {
+                imageViewerFile = file
+                recordActivity("Image", "Opened ${file.name}")
+            }
+            "mp4", "mkv", "avi", "mov", "webm", "flv", "3gp", "ts", "m4v" -> {
+                videoPlayerFile = file
+                recordActivity("Video", "Playing ${file.name}")
+            }
+            "zip", "apk", "apks", "xapk", "jar", "obb", "7z", "rar", "tar", "gz" -> {
+                archiveExtractTarget = entry
+                recordActivity("Archive", "Prompted extract for ${file.name}")
+            }
+            "pdf", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "rtf", "odt" -> {
+                openFileWithExternalApp(context, file)
+                recordActivity("Doc", "Opened ${file.name}")
+            }
+            "txt", "md", "log", "json", "xml", "kt", "java", "py", "js", "html", "css", "smali", "csv" -> {
+                openFileInEditor(file)
+            }
+            else -> {
+                selectedEntry = entry
+            }
+        }
+    }
+
     fun closeEditor() {
         isEditorOpen = false
         editorFile = null
@@ -257,6 +290,9 @@ fun VisualFileManagerApp() {
 
     BackHandler(enabled = true) {
         when {
+            imageViewerFile != null -> imageViewerFile = null
+            videoPlayerFile != null -> videoPlayerFile = null
+            archiveExtractTarget != null -> archiveExtractTarget = null
             showEditorPrefsDialog -> showEditorPrefsDialog = false
             showEditorStatsDialog -> showEditorStatsDialog = false
             showEditorInfoDialog -> showEditorInfoDialog = false
@@ -594,6 +630,7 @@ fun VisualFileManagerApp() {
                                     if (activePane == 0) leftPath = newPath else rightPath = newPath
                                     recordActivity("Nav", newPath)
                                 },
+                                onOpenFile = { entry -> handleOpenFile(entry) },
                                 onAction = { entry -> selectedEntry = entry },
                                 modifier = Modifier.fillMaxSize()
                             )
@@ -608,6 +645,7 @@ fun VisualFileManagerApp() {
                                     selectedPaths = selectedPaths,
                                     onToggleSelect = { activePane = 0; toggleSelection(it) },
                                     onNavigate = { leftPath = it; activePane = 0; recordActivity("Nav", "L -> $it") },
+                                    onOpenFile = { entry -> activePane = 0; handleOpenFile(entry) },
                                     onAction = { entry -> activePane = 0; selectedEntry = entry },
                                     modifier = Modifier.weight(settings.dualSplitRatio).fillMaxHeight()
                                 )
@@ -621,6 +659,7 @@ fun VisualFileManagerApp() {
                                     selectedPaths = selectedPaths,
                                     onToggleSelect = { activePane = 1; toggleSelection(it) },
                                     onNavigate = { rightPath = it; activePane = 1; recordActivity("Nav", "R -> $it") },
+                                    onOpenFile = { entry -> activePane = 1; handleOpenFile(entry) },
                                     onAction = { entry -> activePane = 1; selectedEntry = entry },
                                     modifier = Modifier.weight((1f - settings.dualSplitRatio).coerceAtLeast(0.25f)).fillMaxHeight()
                                 )
@@ -635,6 +674,53 @@ fun VisualFileManagerApp() {
                 origin = themeOrigin,
                 flashColor = waterDropColor,
                 onFinished = { waterDropKey = 0 }
+            )
+        }
+
+        // Direct Media Viewers (Image / Video)
+        imageViewerFile?.let { file ->
+            ImageViewerDialog(file = file, onDismiss = { imageViewerFile = null })
+        }
+        videoPlayerFile?.let { file ->
+            VideoPlayerDialog(file = file, onDismiss = { videoPlayerFile = null })
+        }
+
+        // Archive Extract Prompt Dialog
+        archiveExtractTarget?.let { entry ->
+            AlertDialog(
+                containerColor = dialogContainer,
+                onDismissRequest = { archiveExtractTarget = null },
+                title = { Text("Extract ${entry.name}?") },
+                text = { Text("Choose where you want to extract this archive.") },
+                confirmButton = {
+                    TextButton(onClick = {
+                        val outDir = File(entry.file.parentFile, entry.file.nameWithoutExtension)
+                        val ok = FileOps.extractArchive(entry.file, outDir)
+                        statusMessage = if (ok) "Extracted to ${outDir.name}" else "Extract failed"
+                        recordActivity("Extract", statusMessage)
+                        StorageScanner.invalidateCache()
+                        refreshTrigger++
+                        archiveExtractTarget = null
+                    }) { Text("Extract Here") }
+                },
+                dismissButton = {
+                    Row {
+                        TextButton(onClick = {
+                            val outDir = File(oppositeDir(), entry.file.nameWithoutExtension)
+                            val ok = FileOps.extractArchive(entry.file, outDir)
+                            statusMessage = if (ok) "Extracted to ${outDir.name}" else "Extract failed"
+                            recordActivity("Extract", statusMessage)
+                            StorageScanner.invalidateCache()
+                            refreshTrigger++
+                            archiveExtractTarget = null
+                        }) { Text("Other Pane") }
+                        TextButton(onClick = {
+                            selectedEntry = entry
+                            archiveExtractTarget = null
+                        }) { Text("More") }
+                        TextButton(onClick = { archiveExtractTarget = null }) { Text("Cancel") }
+                    }
+                }
             )
         }
 
@@ -660,7 +746,7 @@ fun VisualFileManagerApp() {
             )
         }
 
-        // File Action Sheet
+        // File Action Sheet (opened from 3-dot icon on ANY file or folder)
         selectedEntry?.let { entry ->
             val file = entry.file
             val isArchive = file.extension.lowercase() in listOf("apk", "zip", "jar", "obb")
@@ -2105,6 +2191,7 @@ private fun FilePane(
     selectedPaths: Set<String>,
     onToggleSelect: (String) -> Unit,
     onNavigate: (String) -> Unit,
+    onOpenFile: (FileEntry) -> Unit,
     onAction: (FileEntry) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -2134,7 +2221,7 @@ private fun FilePane(
                         .clickable {
                             if (multiSelectMode) onToggleSelect(entry.file.absolutePath)
                             else if (entry.isDirectory) onNavigate(entry.file.absolutePath)
-                            else onAction(entry)
+                            else onOpenFile(entry)
                         }
                 ) {
                     if (entry.isDirectory && showGreenBar && fillFraction > 0f && !isSelected) {
@@ -2189,9 +2276,9 @@ private fun FilePane(
                                 color = if (entry.isDirectory) Color(0xFF1B5E20) else MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
-                        if (entry.isDirectory && !multiSelectMode) {
+                        if (!multiSelectMode) {
                             IconButton(onClick = { onAction(entry) }, modifier = Modifier.size(28.dp)) {
-                                Icon(Icons.Default.MoreVert, contentDescription = "Folder Options", modifier = Modifier.size(16.dp))
+                                Icon(Icons.Default.MoreVert, contentDescription = "Options", modifier = Modifier.size(16.dp))
                             }
                         }
                     }
