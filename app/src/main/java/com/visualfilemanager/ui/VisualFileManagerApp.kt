@@ -491,43 +491,61 @@ fun VisualFileManagerApp() {
                                     TextButton(
                                         onClick = {
                                             val dest = oppositeDir()
-                                            val okCount = selectedPaths.count { FileOps.copyItem(File(it), dest) }
-                                            statusMessage = "Copied $okCount/${selectedPaths.size} to ${dest.name}"
-                                            recordActivity("Copy", "$okCount items -> ${dest.absolutePath}")
-                                            StorageScanner.invalidateCache()
-                                            refreshTrigger++
+                                            val paths = selectedPaths.toList()
                                             clearSelection()
+                                            scope.launch {
+                                                val okCount = withContext(Dispatchers.IO) {
+                                                    paths.count { FileOps.copyItem(File(it), dest) }
+                                                }
+                                                statusMessage = "Copied $okCount/${paths.size} to ${dest.name}"
+                                                recordActivity("Copy", "$okCount items -> ${dest.absolutePath}")
+                                                StorageScanner.invalidateCache()
+                                                refreshTrigger++
+                                            }
                                         }
                                     ) { Text("Copy") }
                                     TextButton(
                                         onClick = {
                                             val dest = oppositeDir()
-                                            val okCount = selectedPaths.count { FileOps.moveItem(File(it), dest) }
-                                            statusMessage = "Moved $okCount/${selectedPaths.size} to ${dest.name}"
-                                            recordActivity("Move", "$okCount items -> ${dest.absolutePath}")
-                                            StorageScanner.invalidateCache()
-                                            refreshTrigger++
+                                            val paths = selectedPaths.toList()
                                             clearSelection()
+                                            scope.launch {
+                                                val okCount = withContext(Dispatchers.IO) {
+                                                    paths.count { FileOps.moveItem(File(it), dest) }
+                                                }
+                                                statusMessage = "Moved $okCount/${paths.size} to ${dest.name}"
+                                                recordActivity("Move", "$okCount items -> ${dest.absolutePath}")
+                                                StorageScanner.invalidateCache()
+                                                refreshTrigger++
+                                            }
                                         }
                                     ) { Text("Move") }
                                     TextButton(
                                         onClick = {
                                             val destZip = File(oppositeDir(), "archive_${System.currentTimeMillis()}.zip")
-                                            val ok = FileOps.zipItems(selectedPaths.map { File(it) }, destZip)
-                                            statusMessage = if (ok) "Zipped to ${destZip.name}" else "ZIP failed"
-                                            StorageScanner.invalidateCache()
-                                            refreshTrigger++
+                                            val files = selectedPaths.map { File(it) }
                                             clearSelection()
+                                            scope.launch {
+                                                val ok = withContext(Dispatchers.IO) { FileOps.zipItems(files, destZip) }
+                                                statusMessage = if (ok) "Zipped to ${destZip.name}" else "ZIP failed"
+                                                StorageScanner.invalidateCache()
+                                                refreshTrigger++
+                                            }
                                         }
                                     ) { Text("ZIP") }
                                     TextButton(
                                         onClick = {
-                                            val okCount = selectedPaths.count { FileOps.deleteItem(File(it)) }
-                                            statusMessage = "Deleted $okCount/${selectedPaths.size}"
-                                            recordActivity("Delete", "$okCount items")
-                                            StorageScanner.invalidateCache()
-                                            refreshTrigger++
+                                            val paths = selectedPaths.toList()
                                             clearSelection()
+                                            scope.launch {
+                                                val okCount = withContext(Dispatchers.IO) {
+                                                    paths.count { FileOps.deleteItem(File(it)) }
+                                                }
+                                                statusMessage = "Deleted $okCount/${paths.size}"
+                                                recordActivity("Delete", "$okCount items")
+                                                StorageScanner.invalidateCache()
+                                                refreshTrigger++
+                                            }
                                         }
                                     ) { Text("Delete", color = colorScheme.error) }
                                 }
@@ -685,7 +703,7 @@ fun VisualFileManagerApp() {
             VideoPlayerDialog(file = file, onDismiss = { videoPlayerFile = null })
         }
 
-        // Archive Extract Prompt Dialog
+        // Archive Extract Prompt Dialog (Background IO)
         archiveExtractTarget?.let { entry ->
             AlertDialog(
                 containerColor = dialogContainer,
@@ -694,25 +712,34 @@ fun VisualFileManagerApp() {
                 text = { Text("Choose where you want to extract this archive.") },
                 confirmButton = {
                     TextButton(onClick = {
-                        val outDir = File(entry.file.parentFile, entry.file.nameWithoutExtension)
-                        val ok = FileOps.extractArchive(entry.file, outDir)
-                        statusMessage = if (ok) "Extracted to ${outDir.name}" else "Extract failed"
-                        recordActivity("Extract", statusMessage)
-                        StorageScanner.invalidateCache()
-                        refreshTrigger++
+                        val targetEntry = entry
                         archiveExtractTarget = null
+                        statusMessage = "Extracting ${targetEntry.name}..."
+                        scope.launch {
+                            val outDir = File(targetEntry.file.parentFile, targetEntry.file.nameWithoutExtension)
+                            val ok = withContext(Dispatchers.IO) { FileOps.extractArchive(targetEntry.file, outDir) }
+                            statusMessage = if (ok) "Extracted to ${outDir.name}" else "Extract failed"
+                            recordActivity("Extract", statusMessage)
+                            StorageScanner.invalidateCache()
+                            refreshTrigger++
+                        }
                     }) { Text("Extract Here") }
                 },
                 dismissButton = {
                     Row {
                         TextButton(onClick = {
-                            val outDir = File(oppositeDir(), entry.file.nameWithoutExtension)
-                            val ok = FileOps.extractArchive(entry.file, outDir)
-                            statusMessage = if (ok) "Extracted to ${outDir.name}" else "Extract failed"
-                            recordActivity("Extract", statusMessage)
-                            StorageScanner.invalidateCache()
-                            refreshTrigger++
+                            val targetEntry = entry
+                            val destBase = oppositeDir()
                             archiveExtractTarget = null
+                            statusMessage = "Extracting ${targetEntry.name}..."
+                            scope.launch {
+                                val outDir = File(destBase, targetEntry.file.nameWithoutExtension)
+                                val ok = withContext(Dispatchers.IO) { FileOps.extractArchive(targetEntry.file, outDir) }
+                                statusMessage = if (ok) "Extracted to ${outDir.name}" else "Extract failed"
+                                recordActivity("Extract", statusMessage)
+                                StorageScanner.invalidateCache()
+                                refreshTrigger++
+                            }
                         }) { Text("Other Pane") }
                         TextButton(onClick = {
                             selectedEntry = entry
@@ -760,20 +787,34 @@ fun VisualFileManagerApp() {
                     Text("${meta.label} (${meta.badge}) • ${StorageScanner.formatSize(entry.sizeBytes)} • ${entry.percentOfParent.toInt()}%", style = MaterialTheme.typography.bodySmall)
                     HorizontalDivider()
                     MenuActionRow("Copy to other pane (${oppositeDir().name})") {
-                        val ok = FileOps.copyItem(file, oppositeDir())
-                        statusMessage = if (ok) "Copied ${file.name}" else "Copy failed"
-                        StorageScanner.invalidateCache(); refreshTrigger++; selectedEntry = null
+                        val dest = oppositeDir()
+                        selectedEntry = null
+                        statusMessage = "Copying ${file.name}..."
+                        scope.launch {
+                            val ok = withContext(Dispatchers.IO) { FileOps.copyItem(file, dest) }
+                            statusMessage = if (ok) "Copied ${file.name}" else "Copy failed"
+                            StorageScanner.invalidateCache(); refreshTrigger++
+                        }
                     }
                     MenuActionRow("Move to other pane (${oppositeDir().name})") {
-                        val ok = FileOps.moveItem(file, oppositeDir())
-                        statusMessage = if (ok) "Moved ${file.name}" else "Move failed"
-                        StorageScanner.invalidateCache(); refreshTrigger++; selectedEntry = null
+                        val dest = oppositeDir()
+                        selectedEntry = null
+                        statusMessage = "Moving ${file.name}..."
+                        scope.launch {
+                            val ok = withContext(Dispatchers.IO) { FileOps.moveItem(file, dest) }
+                            statusMessage = if (ok) "Moved ${file.name}" else "Move failed"
+                            StorageScanner.invalidateCache(); refreshTrigger++
+                        }
                     }
                     MenuActionRow("Zip to other pane (${oppositeDir().name})") {
                         val destZip = File(oppositeDir(), "${file.nameWithoutExtension}.zip")
-                        val ok = FileOps.zipItems(listOf(file), destZip)
-                        statusMessage = if (ok) "Zipped to ${destZip.name}" else "ZIP failed"
-                        StorageScanner.invalidateCache(); refreshTrigger++; selectedEntry = null
+                        selectedEntry = null
+                        statusMessage = "Zipping ${file.name}..."
+                        scope.launch {
+                            val ok = withContext(Dispatchers.IO) { FileOps.zipItems(listOf(file), destZip) }
+                            statusMessage = if (ok) "Zipped to ${destZip.name}" else "ZIP failed"
+                            StorageScanner.invalidateCache(); refreshTrigger++
+                        }
                     }
                     MenuActionRow("Rename") {
                         renameTarget = file; renameInput = file.name; selectedEntry = null
@@ -785,27 +826,47 @@ fun VisualFileManagerApp() {
                         }
                         if (isArchive) {
                             MenuActionRow("Deep Inspect APK / ZIP") {
-                                apkReport = file to FileOps.inspectApkOrZip(file)
                                 selectedEntry = null
+                                statusMessage = "Inspecting ${file.name}..."
+                                scope.launch {
+                                    val report = withContext(Dispatchers.IO) { FileOps.inspectApkOrZip(file) }
+                                    apkReport = file to report
+                                    statusMessage = "Ready"
+                                }
                             }
                             MenuActionRow("Extract Archive to Other Pane") {
                                 val outDir = File(oppositeDir(), file.nameWithoutExtension)
-                                val ok = FileOps.extractArchive(file, outDir)
-                                statusMessage = if (ok) "Extracted to ${outDir.name}" else "Extract failed"
-                                StorageScanner.invalidateCache(); refreshTrigger++; selectedEntry = null
+                                selectedEntry = null
+                                statusMessage = "Extracting ${file.name}..."
+                                scope.launch {
+                                    val ok = withContext(Dispatchers.IO) { FileOps.extractArchive(file, outDir) }
+                                    statusMessage = if (ok) "Extracted to ${outDir.name}" else "Extract failed"
+                                    StorageScanner.invalidateCache(); refreshTrigger++
+                                }
                             }
                         }
                         MenuActionRow("Calculate MD5 / SHA-256") {
-                            val md5 = FileOps.computeHash(file, "MD5")
-                            val sha = FileOps.computeHash(file, "SHA-256")
-                            hashResult = file.name to "MD5: $md5\n\nSHA-256: $sha"
                             selectedEntry = null
+                            statusMessage = "Calculating hashes..."
+                            scope.launch {
+                                val res = withContext(Dispatchers.IO) {
+                                    val md5 = FileOps.computeHash(file, "MD5")
+                                    val sha = FileOps.computeHash(file, "SHA-256")
+                                    "MD5: $md5\n\nSHA-256: $sha"
+                                }
+                                hashResult = file.name to res
+                                statusMessage = "Ready"
+                            }
                         }
                     }
                     MenuActionRow("Delete") {
-                        val ok = FileOps.deleteItem(file)
-                        statusMessage = if (ok) "Deleted ${file.name}" else "Delete failed"
-                        StorageScanner.invalidateCache(); refreshTrigger++; selectedEntry = null
+                        selectedEntry = null
+                        statusMessage = "Deleting ${file.name}..."
+                        scope.launch {
+                            val ok = withContext(Dispatchers.IO) { FileOps.deleteItem(file) }
+                            statusMessage = if (ok) "Deleted ${file.name}" else "Delete failed"
+                            StorageScanner.invalidateCache(); refreshTrigger++
+                        }
                     }
                 }
             }
@@ -1767,6 +1828,9 @@ fun VisualFileManagerApp() {
                         )
                         showSettingsDialog = false
                     }) { Text("Save") }
+                },
+                dismissButton = {
+                    TextButton(onClick = { showSettingsDialog = false }) { Text("Cancel") }
                 }
             )
         }
