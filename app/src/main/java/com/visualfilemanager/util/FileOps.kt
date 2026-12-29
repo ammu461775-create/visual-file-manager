@@ -192,7 +192,7 @@ object FileOps {
                         file.listFiles()?.forEach { addFile(it, entryName) }
                     } else {
                         zos.putNextEntry(ZipEntry(entryName))
-                        FileInputStream(file).use { fis -> fis.copyTo(zos) }
+                        BufferedInputStream(FileInputStream(file)).use { fis -> fis.copyTo(zos) }
                         zos.closeEntry()
                     }
                 }
@@ -205,14 +205,17 @@ object FileOps {
     }
 
     fun extractArchive(archiveFile: File, destDir: File): Boolean {
+        if (!archiveFile.exists() || !archiveFile.isFile) return false
         if (!destDir.exists()) destDir.mkdirs()
         val canonicalDest = destDir.canonicalPath
+        val prefix = if (canonicalDest.endsWith(File.separator)) canonicalDest else canonicalDest + File.separator
         return try {
-            ZipInputStream(FileInputStream(archiveFile)).use { zis ->
+            ZipInputStream(BufferedInputStream(FileInputStream(archiveFile))).use { zis ->
                 var entry: ZipEntry? = zis.nextEntry
                 while (entry != null) {
                     val outFile = File(destDir, entry.name)
-                    if (!outFile.canonicalPath.startsWith(canonicalDest + File.separator) && outFile.canonicalPath != canonicalDest) {
+                    val canonicalOut = outFile.canonicalPath
+                    if (!canonicalOut.startsWith(prefix) && canonicalOut != canonicalDest) {
                         zis.closeEntry()
                         entry = zis.nextEntry
                         continue
@@ -221,7 +224,7 @@ object FileOps {
                         outFile.mkdirs()
                     } else {
                         outFile.parentFile?.mkdirs()
-                        FileOutputStream(outFile).use { fos ->
+                        BufferedOutputStream(FileOutputStream(outFile)).use { fos ->
                             zis.copyTo(fos)
                         }
                     }
@@ -238,7 +241,7 @@ object FileOps {
     fun computeHash(file: File, algorithm: String): String {
         return try {
             val digest = MessageDigest.getInstance(algorithm)
-            FileInputStream(file).use { fis ->
+            BufferedInputStream(FileInputStream(file)).use { fis ->
                 val buffer = ByteArray(8192)
                 var read = fis.read(buffer)
                 while (read != -1) {
