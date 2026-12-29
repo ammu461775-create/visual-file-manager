@@ -285,11 +285,15 @@ object StorageAnalyzer {
         val trash = getTrashDir()
         val target = File(trash, "${System.currentTimeMillis()}_${file.name}")
         return try {
-            val moved = if (file.renameTo(target)) {
+            val moved: Boolean = if (file.renameTo(target)) {
                 true
             } else {
-                val copied = if (file.isDirectory) file.copyRecursively(target, overwrite = true)
-                else file.copyTo(target, overwrite = true)
+                val copied = if (file.isDirectory) {
+                    file.copyRecursively(target, overwrite = true)
+                } else {
+                    file.copyTo(target, overwrite = true)
+                    target.exists()
+                }
                 if (copied) file.deleteRecursively() else false
             }
             if (moved) {
