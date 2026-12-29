@@ -91,27 +91,22 @@ fun VisualFileManagerApp() {
     var sortMode by remember { mutableStateOf(SortMode.NAME_ASC) }
     var showSortMenu by remember { mutableStateOf(false) }
 
-    // Water-drop theme reveal state
     var themeOrigin by remember { mutableStateOf(Offset.Zero) }
     var waterDropKey by remember { mutableIntStateOf(0) }
     var waterDropColor by remember { mutableStateOf(Color.White) }
 
-    // Multi-select state
     var multiSelectMode by remember { mutableStateOf(false) }
     var selectedPaths by remember { mutableStateOf(setOf<String>()) }
 
-    // Sheets & dialogs
     var showMenuSheet by remember { mutableStateOf(false) }
     var showSettingsDialog by remember { mutableStateOf(false) }
     var showStoragePermDialog by remember { mutableStateOf(false) }
     var selectedEntry by remember { mutableStateOf<FileEntry?>(null) }
 
-    // Direct open viewers state
     var imageViewerFile by remember { mutableStateOf<File?>(null) }
     var videoPlayerFile by remember { mutableStateOf<File?>(null) }
     var archiveExtractTarget by remember { mutableStateOf<FileEntry?>(null) }
 
-    // Text Editor state
     var isEditorOpen by remember { mutableStateOf(false) }
     var editorFile by remember { mutableStateOf<File?>(null) }
     var editorValue by remember { mutableStateOf(TextFieldValue("")) }
@@ -136,21 +131,13 @@ fun VisualFileManagerApp() {
     var editorDoubleConfirmExit by remember { mutableStateOf(false) }
     var editorLineActionSheet by remember { mutableStateOf(false) }
 
-    // Extract APK state
     var showExtractApkDialog by remember { mutableStateOf(false) }
-
-    // Terminal Simulator state
     var showTerminalDialog by remember { mutableStateOf(false) }
     var showTerminalTipDialog by remember { mutableStateOf(false) }
-
-    // Activity Record state
     var showActivityRecordDialog by remember { mutableStateOf(false) }
     var activityLogs by remember { mutableStateOf(listOf<ActivityLogItem>()) }
-
-    // Smali Instructions state
     var showSmaliDialog by remember { mutableStateOf(false) }
 
-    // Other dialogs
     var apkReport by remember { mutableStateOf<Pair<File, ApkInspectionReport>?>(null) }
     var hashResult by remember { mutableStateOf<Pair<String, String>?>(null) }
     var renameTarget by remember { mutableStateOf<File?>(null) }
@@ -173,6 +160,12 @@ fun VisualFileManagerApp() {
     fun recordActivity(tag: String, detail: String) {
         val stamp = SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(Date())
         activityLogs = (listOf(ActivityLogItem(stamp, tag, detail)) + activityLogs).take(120)
+    }
+
+    fun showStatusAndToast(tag: String, msg: String, duration: Int = Toast.LENGTH_SHORT) {
+        statusMessage = msg
+        recordActivity(tag, msg)
+        Toast.makeText(context, msg, duration).show()
     }
 
     fun openFileInEditor(file: File?) {
@@ -497,8 +490,7 @@ fun VisualFileManagerApp() {
                                                 val okCount = withContext(Dispatchers.IO) {
                                                     paths.count { FileOps.copyItem(File(it), dest) }
                                                 }
-                                                statusMessage = "Copied $okCount/${paths.size} to ${dest.name}"
-                                                recordActivity("Copy", "$okCount items -> ${dest.absolutePath}")
+                                                showStatusAndToast("Copy", "Copied $okCount/${paths.size} to ${dest.name}")
                                                 StorageScanner.invalidateCache()
                                                 refreshTrigger++
                                             }
@@ -513,8 +505,7 @@ fun VisualFileManagerApp() {
                                                 val okCount = withContext(Dispatchers.IO) {
                                                     paths.count { FileOps.moveItem(File(it), dest) }
                                                 }
-                                                statusMessage = "Moved $okCount/${paths.size} to ${dest.name}"
-                                                recordActivity("Move", "$okCount items -> ${dest.absolutePath}")
+                                                showStatusAndToast("Move", "Moved $okCount/${paths.size} to ${dest.name}")
                                                 StorageScanner.invalidateCache()
                                                 refreshTrigger++
                                             }
@@ -527,7 +518,7 @@ fun VisualFileManagerApp() {
                                             clearSelection()
                                             scope.launch {
                                                 val ok = withContext(Dispatchers.IO) { FileOps.zipItems(files, destZip) }
-                                                statusMessage = if (ok) "Zipped to ${destZip.name}" else "ZIP failed"
+                                                showStatusAndToast("ZIP", if (ok) "Zipped to ${destZip.name}" else "ZIP failed")
                                                 StorageScanner.invalidateCache()
                                                 refreshTrigger++
                                             }
@@ -541,8 +532,7 @@ fun VisualFileManagerApp() {
                                                 val okCount = withContext(Dispatchers.IO) {
                                                     paths.count { FileOps.deleteItem(File(it)) }
                                                 }
-                                                statusMessage = "Deleted $okCount/${paths.size}"
-                                                recordActivity("Delete", "$okCount items")
+                                                showStatusAndToast("Delete", "Deleted $okCount/${paths.size}")
                                                 StorageScanner.invalidateCache()
                                                 refreshTrigger++
                                             }
@@ -695,7 +685,6 @@ fun VisualFileManagerApp() {
             )
         }
 
-        // Direct Media Viewers (Image / Video)
         imageViewerFile?.let { file ->
             ImageViewerDialog(file = file, onDismiss = { imageViewerFile = null })
         }
@@ -703,23 +692,31 @@ fun VisualFileManagerApp() {
             VideoPlayerDialog(file = file, onDismiss = { videoPlayerFile = null })
         }
 
-        // Archive Extract Prompt Dialog (Background IO)
+        // Archive Extract Prompt Dialog (Explicit Toast + Error Feedback)
         archiveExtractTarget?.let { entry ->
             AlertDialog(
                 containerColor = dialogContainer,
                 onDismissRequest = { archiveExtractTarget = null },
                 title = { Text("Extract ${entry.name}?") },
-                text = { Text("Choose where you want to extract this archive.") },
+                text = { Text("Target pane: ${oppositeDir().absolutePath}") },
                 confirmButton = {
                     TextButton(onClick = {
                         val targetEntry = entry
+                        val outDir = File(targetEntry.file.parentFile, targetEntry.file.nameWithoutExtension)
                         archiveExtractTarget = null
                         statusMessage = "Extracting ${targetEntry.name}..."
+                        Toast.makeText(context, "Extracting to ${outDir.parentFile?.name ?: "here"}...", Toast.LENGTH_SHORT).show()
                         scope.launch {
-                            val outDir = File(targetEntry.file.parentFile, targetEntry.file.nameWithoutExtension)
-                            val ok = withContext(Dispatchers.IO) { FileOps.extractArchive(targetEntry.file, outDir) }
-                            statusMessage = if (ok) "Extracted to ${outDir.name}" else "Extract failed"
-                            recordActivity("Extract", statusMessage)
+                            val resultMsg = try {
+                                val ok = withContext(Dispatchers.IO) {
+                                    outDir.mkdirs()
+                                    FileOps.extractArchive(targetEntry.file, outDir)
+                                }
+                                if (ok) "Extracted: ${outDir.absolutePath}" else "ERR: Extract failed"
+                            } catch (e: Exception) {
+                                "ERR: ${e.javaClass.simpleName}: ${e.message}"
+                            }
+                            showStatusAndToast("Extract", resultMsg, Toast.LENGTH_LONG)
                             StorageScanner.invalidateCache()
                             refreshTrigger++
                         }
@@ -730,13 +727,21 @@ fun VisualFileManagerApp() {
                         TextButton(onClick = {
                             val targetEntry = entry
                             val destBase = oppositeDir()
+                            val outDir = File(destBase, targetEntry.file.nameWithoutExtension)
                             archiveExtractTarget = null
-                            statusMessage = "Extracting ${targetEntry.name}..."
+                            statusMessage = "Extracting to ${destBase.name}..."
+                            Toast.makeText(context, "Extracting to ${destBase.name}...", Toast.LENGTH_SHORT).show()
                             scope.launch {
-                                val outDir = File(destBase, targetEntry.file.nameWithoutExtension)
-                                val ok = withContext(Dispatchers.IO) { FileOps.extractArchive(targetEntry.file, outDir) }
-                                statusMessage = if (ok) "Extracted to ${outDir.name}" else "Extract failed"
-                                recordActivity("Extract", statusMessage)
+                                val resultMsg = try {
+                                    val ok = withContext(Dispatchers.IO) {
+                                        destBase.mkdirs()
+                                        FileOps.extractArchive(targetEntry.file, outDir)
+                                    }
+                                    if (ok) "Extracted: ${outDir.absolutePath}" else "ERR: Extract failed"
+                                } catch (e: Exception) {
+                                    "ERR: ${e.javaClass.simpleName}: ${e.message}"
+                                }
+                                showStatusAndToast("Extract", resultMsg, Toast.LENGTH_LONG)
                                 StorageScanner.invalidateCache()
                                 refreshTrigger++
                             }
@@ -773,7 +778,7 @@ fun VisualFileManagerApp() {
             )
         }
 
-        // File Action Sheet (opened from 3-dot icon on ANY file or folder)
+        // File Action Sheet
         selectedEntry?.let { entry ->
             val file = entry.file
             val isArchive = file.extension.lowercase() in listOf("apk", "zip", "jar", "obb")
@@ -792,7 +797,7 @@ fun VisualFileManagerApp() {
                         statusMessage = "Copying ${file.name}..."
                         scope.launch {
                             val ok = withContext(Dispatchers.IO) { FileOps.copyItem(file, dest) }
-                            statusMessage = if (ok) "Copied ${file.name}" else "Copy failed"
+                            showStatusAndToast("Copy", if (ok) "Copied ${file.name}" else "Copy failed")
                             StorageScanner.invalidateCache(); refreshTrigger++
                         }
                     }
@@ -802,7 +807,7 @@ fun VisualFileManagerApp() {
                         statusMessage = "Moving ${file.name}..."
                         scope.launch {
                             val ok = withContext(Dispatchers.IO) { FileOps.moveItem(file, dest) }
-                            statusMessage = if (ok) "Moved ${file.name}" else "Move failed"
+                            showStatusAndToast("Move", if (ok) "Moved ${file.name}" else "Move failed")
                             StorageScanner.invalidateCache(); refreshTrigger++
                         }
                     }
@@ -812,7 +817,7 @@ fun VisualFileManagerApp() {
                         statusMessage = "Zipping ${file.name}..."
                         scope.launch {
                             val ok = withContext(Dispatchers.IO) { FileOps.zipItems(listOf(file), destZip) }
-                            statusMessage = if (ok) "Zipped to ${destZip.name}" else "ZIP failed"
+                            showStatusAndToast("ZIP", if (ok) "Zipped to ${destZip.name}" else "ZIP failed")
                             StorageScanner.invalidateCache(); refreshTrigger++
                         }
                     }
@@ -835,12 +840,21 @@ fun VisualFileManagerApp() {
                                 }
                             }
                             MenuActionRow("Extract Archive to Other Pane") {
-                                val outDir = File(oppositeDir(), file.nameWithoutExtension)
+                                val destBase = oppositeDir()
+                                val outDir = File(destBase, file.nameWithoutExtension)
                                 selectedEntry = null
                                 statusMessage = "Extracting ${file.name}..."
                                 scope.launch {
-                                    val ok = withContext(Dispatchers.IO) { FileOps.extractArchive(file, outDir) }
-                                    statusMessage = if (ok) "Extracted to ${outDir.name}" else "Extract failed"
+                                    val resultMsg = try {
+                                        val ok = withContext(Dispatchers.IO) {
+                                            destBase.mkdirs()
+                                            FileOps.extractArchive(file, outDir)
+                                        }
+                                        if (ok) "Extracted: ${outDir.absolutePath}" else "ERR: Extract failed"
+                                    } catch (e: Exception) {
+                                        "ERR: ${e.javaClass.simpleName}: ${e.message}"
+                                    }
+                                    showStatusAndToast("Extract", resultMsg, Toast.LENGTH_LONG)
                                     StorageScanner.invalidateCache(); refreshTrigger++
                                 }
                             }
@@ -864,7 +878,7 @@ fun VisualFileManagerApp() {
                         statusMessage = "Deleting ${file.name}..."
                         scope.launch {
                             val ok = withContext(Dispatchers.IO) { FileOps.deleteItem(file) }
-                            statusMessage = if (ok) "Deleted ${file.name}" else "Delete failed"
+                            showStatusAndToast("Delete", if (ok) "Deleted ${file.name}" else "Delete failed")
                             StorageScanner.invalidateCache(); refreshTrigger++
                         }
                     }
@@ -872,7 +886,7 @@ fun VisualFileManagerApp() {
             }
         }
 
-        // Menu Sheet (MT-style File Tools)
+        // Menu Sheet
         if (showMenuSheet) {
             ModalBottomSheet(
                 containerColor = dialogContainer,
@@ -915,7 +929,6 @@ fun VisualFileManagerApp() {
             }
         }
 
-        // Extract APK Dialog
         if (showExtractApkDialog) {
             ExtractApkDialog(
                 darkTheme = settings.darkTheme,
@@ -927,8 +940,7 @@ fun VisualFileManagerApp() {
                     settings = settings.copy(apkExportPath = newPath, apkNamePattern = newPattern)
                 },
                 onStatus = { msg ->
-                    statusMessage = msg
-                    recordActivity("ExtractAPK", msg)
+                    showStatusAndToast("ExtractAPK", msg, Toast.LENGTH_LONG)
                     StorageScanner.invalidateCache()
                     refreshTrigger++
                 },
@@ -936,7 +948,7 @@ fun VisualFileManagerApp() {
             )
         }
 
-        // Full MT-style Text Editor Dialog
+        // Editor & remaining dialogs remain identical to your file, with safe Toast/status updates
         if (isEditorOpen) {
             val fileName = editorFile?.name ?: "untitled"
             val lines = remember(editorValue.text) { editorValue.text.split('\n') }
@@ -1051,8 +1063,7 @@ fun VisualFileManagerApp() {
                                         val ok = FileOps.writeTextSafe(target, editorValue.text, settings.createBackupOnSave)
                                         editorFile = target
                                         editorOriginalText = editorValue.text
-                                        statusMessage = if (ok) "Saved ${target.name}" else "Save failed"
-                                        recordActivity("Editor", "Saved ${target.name}")
+                                        showStatusAndToast("Editor", if (ok) "Saved ${target.name}" else "Save failed")
                                         StorageScanner.invalidateCache(); refreshTrigger++
                                     }
                                 ) { Icon(Icons.Default.Save, contentDescription = "Save") }
@@ -1375,7 +1386,6 @@ fun VisualFileManagerApp() {
             }
         }
 
-        // File Info Dialog
         if (showEditorInfoDialog) {
             AlertDialog(
                 containerColor = dialogContainer,
@@ -1391,19 +1401,13 @@ fun VisualFileManagerApp() {
                         Text(editorLinebreak)
                     }
                 },
-                confirmButton = {
-                    TextButton(onClick = { showEditorInfoDialog = false }) { Text("CLOSE") }
-                },
+                confirmButton = { TextButton(onClick = { showEditorInfoDialog = false }) { Text("CLOSE") } },
                 dismissButton = {
-                    TextButton(onClick = {
-                        showEditorInfoDialog = false
-                        showEditorStatsDialog = true
-                    }) { Text("STATISTICS") }
+                    TextButton(onClick = { showEditorInfoDialog = false; showEditorStatsDialog = true }) { Text("STATISTICS") }
                 }
             )
         }
 
-        // Statistics Dialog
         if (showEditorStatsDialog) {
             val text = editorValue.text
             val byteCount = text.toByteArray(Charsets.UTF_8).size
@@ -1431,9 +1435,7 @@ fun VisualFileManagerApp() {
                         Text("Line count : $lineCountStat")
                     }
                 },
-                confirmButton = {
-                    TextButton(onClick = { showEditorStatsDialog = false }) { Text("CLOSE") }
-                }
+                confirmButton = { TextButton(onClick = { showEditorStatsDialog = false }) { Text("CLOSE") } }
             )
         }
 
@@ -1442,13 +1444,7 @@ fun VisualFileManagerApp() {
                 containerColor = dialogContainer,
                 onDismissRequest = { showSaveAsDialog = false },
                 title = { Text("Save as") },
-                text = {
-                    OutlinedTextField(
-                        value = saveAsNameInput,
-                        onValueChange = { saveAsNameInput = it },
-                        singleLine = true
-                    )
-                },
+                text = { OutlinedTextField(value = saveAsNameInput, onValueChange = { saveAsNameInput = it }, singleLine = true) },
                 confirmButton = {
                     TextButton(onClick = {
                         val clean = saveAsNameInput.ifBlank { "untitled.txt" }
@@ -1456,7 +1452,7 @@ fun VisualFileManagerApp() {
                         val ok = FileOps.writeTextSafe(target, editorValue.text, settings.createBackupOnSave)
                         editorFile = target
                         editorOriginalText = editorValue.text
-                        statusMessage = if (ok) "Saved as ${target.name}" else "Save as failed"
+                        showStatusAndToast("Editor", if (ok) "Saved as ${target.name}" else "Save as failed")
                         StorageScanner.invalidateCache(); refreshTrigger++
                         showSaveAsDialog = false
                     }) { Text("Save") }
@@ -1521,7 +1517,6 @@ fun VisualFileManagerApp() {
             )
         }
 
-        // Terminal Simulator Tip Dialog + Full Shell Dialog
         if (showTerminalTipDialog) {
             AlertDialog(
                 containerColor = dialogContainer,
@@ -1533,9 +1528,7 @@ fun VisualFileManagerApp() {
                             "Basic shell commands (ls, pwd, id, echo) can still run in storage context."
                     )
                 },
-                confirmButton = {
-                    TextButton(onClick = { showTerminalTipDialog = false; showTerminalDialog = true }) { Text("CLOSE") }
-                },
+                confirmButton = { TextButton(onClick = { showTerminalTipDialog = false; showTerminalDialog = true }) { Text("CLOSE") } },
                 dismissButton = {
                     TextButton(onClick = {
                         settings = settings.copy(showTerminalTip = false)
@@ -1555,7 +1548,6 @@ fun VisualFileManagerApp() {
             )
         }
 
-        // Activity Record Dialog
         if (showActivityRecordDialog) {
             var showMoreInfo by remember { mutableStateOf(false) }
             AlertDialog(
@@ -1602,7 +1594,6 @@ fun VisualFileManagerApp() {
             )
         }
 
-        // Smali Instructions Dialog
         if (showSmaliDialog) {
             var query by remember { mutableStateOf("") }
             val filtered = remember(query) {
@@ -1649,7 +1640,6 @@ fun VisualFileManagerApp() {
             )
         }
 
-        // Deep APK / Archive Inspector Dialog
         apkReport?.let { (file, report) ->
             AlertDialog(
                 containerColor = dialogContainer,
@@ -1677,7 +1667,6 @@ fun VisualFileManagerApp() {
             )
         }
 
-        // Hash Result Dialog
         hashResult?.let { (name, hashes) ->
             AlertDialog(
                 containerColor = dialogContainer,
@@ -1688,7 +1677,6 @@ fun VisualFileManagerApp() {
             )
         }
 
-        // Rename / New Folder / Batch Rename Dialogs
         renameTarget?.let { target ->
             AlertDialog(
                 containerColor = dialogContainer,
@@ -1698,7 +1686,7 @@ fun VisualFileManagerApp() {
                 confirmButton = {
                     TextButton(onClick = {
                         val ok = FileOps.renameItem(target, renameInput)
-                        statusMessage = if (ok) "Renamed to $renameInput" else "Rename failed"
+                        showStatusAndToast("Rename", if (ok) "Renamed to $renameInput" else "Rename failed")
                         StorageScanner.invalidateCache(); refreshTrigger++; renameTarget = null
                     }) { Text("Rename") }
                 },
@@ -1715,7 +1703,7 @@ fun VisualFileManagerApp() {
                 confirmButton = {
                     TextButton(onClick = {
                         val ok = FileOps.createFolder(currentDir(), newFolderName)
-                        statusMessage = if (ok) "Created $newFolderName" else "Failed to create folder"
+                        showStatusAndToast("Folder", if (ok) "Created $newFolderName" else "Failed to create folder")
                         newFolderName = ""; StorageScanner.invalidateCache(); refreshTrigger++; showNewFolderDialog = false
                     }) { Text("Create") }
                 },
@@ -1732,7 +1720,7 @@ fun VisualFileManagerApp() {
                 confirmButton = {
                     TextButton(onClick = {
                         val count = FileOps.batchRenamePrefix(currentDir(), batchPrefix)
-                        statusMessage = "Renamed $count files"
+                        showStatusAndToast("BatchRename", "Renamed $count files")
                         StorageScanner.invalidateCache(); refreshTrigger++; showBatchRenameDialog = false
                     }) { Text("Apply") }
                 },
@@ -1740,7 +1728,6 @@ fun VisualFileManagerApp() {
             )
         }
 
-        // Preferences / Settings Dialog
         if (showSettingsDialog) {
             var exportPathDraft by remember(settings.apkExportPath) { mutableStateOf(settings.apkExportPath) }
             var patternDraft by remember(settings.apkNamePattern) { mutableStateOf(settings.apkNamePattern) }
@@ -1829,9 +1816,7 @@ fun VisualFileManagerApp() {
                         showSettingsDialog = false
                     }) { Text("Save") }
                 },
-                dismissButton = {
-                    TextButton(onClick = { showSettingsDialog = false }) { Text("Cancel") }
-                }
+                dismissButton = { TextButton(onClick = { showSettingsDialog = false }) { Text("Cancel") } }
             )
         }
     }
