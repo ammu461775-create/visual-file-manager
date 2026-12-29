@@ -1,6 +1,9 @@
 package com.visualfilemanager.ui
 
 import android.app.Activity
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
@@ -50,6 +53,7 @@ import com.visualfilemanager.model.FileEntry
 import com.visualfilemanager.model.ManagerSettings
 import com.visualfilemanager.model.PaneMode
 import com.visualfilemanager.util.ApkInspectionReport
+import com.visualfilemanager.util.FileDetailsInfo
 import com.visualfilemanager.util.FileOps
 import com.visualfilemanager.util.InstalledApkInfo
 import com.visualfilemanager.util.SortMode
@@ -102,6 +106,7 @@ fun VisualFileManagerApp() {
     var showSettingsDialog by remember { mutableStateOf(false) }
     var showStoragePermDialog by remember { mutableStateOf(false) }
     var selectedEntry by remember { mutableStateOf<FileEntry?>(null) }
+    var detailsTarget by remember { mutableStateOf<FileDetailsInfo?>(null) }
 
     var imageViewerFile by remember { mutableStateOf<File?>(null) }
     var videoPlayerFile by remember { mutableStateOf<File?>(null) }
@@ -286,6 +291,7 @@ fun VisualFileManagerApp() {
             imageViewerFile != null -> imageViewerFile = null
             videoPlayerFile != null -> videoPlayerFile = null
             archiveExtractTarget != null -> archiveExtractTarget = null
+            detailsTarget != null -> detailsTarget = null
             showEditorPrefsDialog -> showEditorPrefsDialog = false
             showEditorStatsDialog -> showEditorStatsDialog = false
             showEditorInfoDialog -> showEditorInfoDialog = false
@@ -692,7 +698,7 @@ fun VisualFileManagerApp() {
             VideoPlayerDialog(file = file, onDismiss = { videoPlayerFile = null })
         }
 
-        // Archive Extract Prompt Dialog (Explicit Toast + Error Feedback)
+        // Archive Extract Prompt Dialog
         archiveExtractTarget?.let { entry ->
             AlertDialog(
                 containerColor = dialogContainer,
@@ -824,6 +830,15 @@ fun VisualFileManagerApp() {
                     MenuActionRow("Rename") {
                         renameTarget = file; renameInput = file.name; selectedEntry = null
                     }
+                    MenuActionRow("Details") {
+                        selectedEntry = null
+                        statusMessage = "Reading details for ${file.name}..."
+                        scope.launch {
+                            val info = withContext(Dispatchers.IO) { StorageScanner.inspectFileDetails(file) }
+                            detailsTarget = info
+                            statusMessage = "Ready"
+                        }
+                    }
                     if (file.isFile) {
                         MenuActionRow("Open in Text / Code Editor") {
                             openFileInEditor(file)
@@ -884,6 +899,63 @@ fun VisualFileManagerApp() {
                     }
                 }
             }
+        }
+
+        // ZArchiver-style File Information Dialog
+        detailsTarget?.let { info ->
+            val summaryText = buildString {
+                appendLine("Name: ${info.name}")
+                appendLine("Type: ${info.typeLabel}")
+                if (info.typeLabel == "Folder") {
+                    appendLine("File count: ${info.fileCount}")
+                    appendLine("Folder count: ${info.folderCount}")
+                }
+                appendLine("Size: ${StorageScanner.formatSize(info.sizeBytes)} (${info.sizeBytes}B)")
+                appendLine("Last modification: ${info.lastModifiedFormatted}")
+                appendLine("Permissions: ${info.permissionsLabel}")
+                appendLine("FS path: ${info.path}")
+                append("FS type: ${info.fsType}")
+            }
+            AlertDialog(
+                containerColor = dialogContainer,
+                onDismissRequest = { detailsTarget = null },
+                title = { Text("File information") },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(info.name, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleSmall)
+                        Text("General information", color = colorScheme.primary, style = MaterialTheme.typography.labelMedium)
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            DetailInfoRow("Type", info.typeLabel)
+                            if (info.typeLabel == "Folder") {
+                                DetailInfoRow("File count", info.fileCount.toString())
+                                DetailInfoRow("Folder count", info.folderCount.toString())
+                            }
+                            DetailInfoRow("Size", "${StorageScanner.formatSize(info.sizeBytes)} (${info.sizeBytes}B)")
+                            DetailInfoRow("Last modification", info.lastModifiedFormatted)
+                            DetailInfoRow("Permissions", info.permissionsLabel)
+                            DetailInfoRow("FS path", info.path)
+                            DetailInfoRow("FS type", info.fsType)
+                        }
+                        if (info.isPartialScan) {
+                            Text(
+                                "Note: Scan stopped at entry budget; total may be larger.",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                },
+                confirmButton = {
+                    TextButton(onClick = { detailsTarget = null }) { Text("OK") }
+                },
+                dismissButton = {
+                    TextButton(onClick = {
+                        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                        cm.setPrimaryClip(ClipData.newPlainText("File information", summaryText))
+                        Toast.makeText(context, "Copied details", Toast.LENGTH_SHORT).show()
+                    }) { Text("Copy") }
+                }
+            )
         }
 
         // Menu Sheet
@@ -948,7 +1020,7 @@ fun VisualFileManagerApp() {
             )
         }
 
-        // Editor & remaining dialogs remain identical to your file, with safe Toast/status updates
+        // Editor & remaining dialogs remain identical to your file
         if (isEditorOpen) {
             val fileName = editorFile?.name ?: "untitled"
             val lines = remember(editorValue.text) { editorValue.text.split('\n') }
@@ -1819,6 +1891,28 @@ fun VisualFileManagerApp() {
                 dismissButton = { TextButton(onClick = { showSettingsDialog = false }) { Text("Cancel") } }
             )
         }
+    }
+}
+
+@Composable
+private fun DetailInfoRow(label: String, value: String) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.Top
+    ) {
+        Text(
+            text = "$label:",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.width(126.dp)
+        )
+        Text(
+            text = value,
+            style = MaterialTheme.typography.bodySmall,
+            fontFamily = FontFamily.Monospace,
+            modifier = Modifier.weight(1f)
+        )
     }
 }
 
