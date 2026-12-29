@@ -2,6 +2,8 @@ package com.visualfilemanager.util
 
 import com.visualfilemanager.model.FileEntry
 import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Date
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 
@@ -13,12 +15,27 @@ enum class SortMode(val label: String) {
     NUMBER_ASC("Number (1,2,10)")
 }
 
+data class FileDetailsInfo(
+    val name: String,
+    val typeLabel: String,
+    val fileCount: Int,
+    val folderCount: Int,
+    val sizeBytes: Long,
+    val lastModifiedFormatted: String,
+    val permissionsLabel: String,
+    val path: String,
+    val fsType: String,
+    val isPartialScan: Boolean
+)
+
 object StorageScanner {
 
     private data class CachedSize(val bytes: Long, val timestampMs: Long)
 
     private val sizeCache = ConcurrentHashMap<String, CachedSize>()
     private const val CACHE_TTL_MS = 60_000L
+    private const val DEFAULT_FOLDER_BUDGET = 100_000
+    private const val MAX_FOLDER_DEPTH = 24
 
     fun invalidateCache(pathPrefix: String? = null) {
         if (pathPrefix == null) {
@@ -87,6 +104,57 @@ object StorageScanner {
         return computeSizesForEntries(fast, sortMode)
     }
 
+    fun inspectFileDetails(file: File): FileDetailsInfo {
+        val isDir = file.isDirectory
+        var totalSize = if (isDir) 0L else file.length()
+        var fileCount = if (isDir) 0 else 1
+        var folderCount = 0
+        var partial = false
+
+        if (isDir) {
+            val budget = intArrayOf(DEFAULT_FOLDER_BUDGET)
+            val counts = intArrayOf(0, 0) // [files, folders]
+            totalSize = walkFolderStats(file, depth = 0, budget = budget, counts = counts)
+            fileCount = counts[0]
+            folderCount = counts[1]
+            partial = budget[0] <= 0
+        }
+
+        val modified = if (file.lastModified() > 0L) {
+            SimpleDateFormat("dd/MM/yy HH:mm:ss", Locale.US).format(Date(file.lastModified()))
+        } else {
+            "Unknown"
+        }
+
+        val perms = buildString {
+            append(if (file.canRead()) "r" else "-")
+            append(if (file.canWrite()) "w" else "-")
+            append(if (isDir && file.canExecute()) "x" else "-")
+            append(if (file.canRead()) "r" else "-")
+            append(if (isDir && file.canExecute()) "x" else "-")
+            append("-")
+            append(if (file.canRead()) "r" else "-")
+            append(if (isDir && file.canExecute()) "x" else "-")
+            append("-")
+        }
+
+        val fsType = if (file.absolutePath.startsWith("/storage/")) "fuse" else "posix"
+        val typeLabel = if (isDir) "Folder" else FileOps.fileTypeInfo(file).label
+
+        return FileDetailsInfo(
+            name = file.name.ifBlank { file.absolutePath },
+            typeLabel = typeLabel,
+            fileCount = fileCount,
+            folderCount = folderCount,
+            sizeBytes = totalSize,
+            lastModifiedFormatted = modified,
+            permissionsLabel = perms,
+            path = file.parent ?: file.absolutePath,
+            fsType = fsType,
+            isPartialScan = partial
+        )
+    }
+
     private fun recalculatePercentages(entries: List<FileEntry>): List<FileEntry> {
         val total = entries.sumOf { it.sizeBytes }.coerceAtLeast(1L)
         return entries.map { entry ->
@@ -128,22 +196,31 @@ object StorageScanner {
 
     private fun getFolderSizeCached(folder: File): Long {
         getCachedSizeIfFresh(folder)?.let { return it }
-        val computed = computeFolderSizeRecursive(folder, depth = 0, budget = intArrayOf(4000))
+        val budget = intArrayOf(DEFAULT_FOLDER_BUDGET)
+        val counts = intArrayOf(0, 0)
+        val computed = walkFolderStats(folder, depth = 0, budget = budget, counts = counts)
         sizeCache[folder.absolutePath] = CachedSize(computed, System.currentTimeMillis())
         return computed
     }
 
-    private fun computeFolderSizeRecursive(folder: File, depth: Int, budget: IntArray): Long {
-        if (depth > 10 || budget[0] <= 0) return 0L
+    private fun walkFolderStats(
+        folder: File,
+        depth: Int,
+        budget: IntArray,
+        counts: IntArray
+    ): Long {
+        if (depth > MAX_FOLDER_DEPTH || budget[0] <= 0) return 0L
         val children = folder.listFiles() ?: return 0L
         var sum = 0L
         for (child in children) {
             if (budget[0] <= 0) break
             budget[0]--
-            sum += if (child.isDirectory) {
-                computeFolderSizeRecursive(child, depth + 1, budget)
+            if (child.isDirectory) {
+                counts[1]++
+                sum += walkFolderStats(child, depth + 1, budget, counts)
             } else {
-                child.length()
+                counts[0]++
+                sum += child.length()
             }
         }
         return sum
