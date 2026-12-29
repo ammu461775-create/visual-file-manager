@@ -80,6 +80,61 @@ private data class ActivityLogItem(
     val detail: String
 )
 
+private fun searchRecursiveEntries(
+    rootDir: File,
+    query: String,
+    showHidden: Boolean,
+    sortMode: SortMode,
+    maxDepth: Int = 5,
+    maxResults: Int = 250,
+    isActiveCheck: () -> Boolean
+): List<FileEntry> {
+    if (!rootDir.exists() || !rootDir.isDirectory) return emptyList()
+    val q = query.trim()
+    if (q.isEmpty()) return emptyList()
+
+    val matchedFiles = ArrayList<File>(64)
+    val queue = ArrayDeque<Pair<File, Int>>()
+    queue.add(rootDir to 0)
+
+    while (queue.isNotEmpty() && isActiveCheck() && matchedFiles.size < maxResults) {
+        val (dir, depth) = queue.removeFirst()
+        val children = dir.listFiles() ?: continue
+        for (child in children) {
+            if (!isActiveCheck()) break
+            if (!showHidden && child.name.startsWith(".")) continue
+            if (child.name.contains(q, ignoreCase = true)) {
+                matchedFiles.add(child)
+                if (matchedFiles.size >= maxResults) break
+            }
+            if (child.isDirectory && depth < maxDepth) {
+                queue.add(child to (depth + 1))
+            }
+        }
+    }
+
+    val parentSize = matchedFiles.sumOf { if (it.isFile) it.length() else 0L }.coerceAtLeast(1L)
+    val entries = matchedFiles.map { file ->
+        val sizeBytes = if (file.isFile) file.length() else 0L
+        val pct = if (file.isFile) ((sizeBytes.toDouble() / parentSize.toDouble()) * 100.0).toFloat() else 0f
+        FileEntry(
+            file = file,
+            name = file.name,
+            isDirectory = file.isDirectory,
+            sizeBytes = sizeBytes,
+            percentOfParent = pct.coerceIn(0f, 100f),
+            lastModified = file.lastModified()
+        )
+    }
+
+    return when (sortMode) {
+        SortMode.NAME_ASC -> entries.sortedWith(compareBy<FileEntry> { !it.isDirectory }.thenBy { it.name.lowercase() })
+        SortMode.NAME_DESC -> entries.sortedWith(compareBy<FileEntry> { !it.isDirectory }.thenByDescending { it.name.lowercase() })
+        SortMode.SIZE_DESC -> entries.sortedByDescending { it.sizeBytes }
+        SortMode.DATE_DESC -> entries.sortedByDescending { it.lastModified }
+    }
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun VisualFileManagerApp() {
@@ -87,6 +142,9 @@ fun VisualFileManagerApp() {
     val scope = rememberCoroutineScope()
 
     var settings by remember { mutableStateOf(ManagerSettings()) }
+    var leftStartupPath by remember { mutableStateOf(settings.defaultStorageRoot) }
+    var rightStartupPath by remember { mutableStateOf("${settings.defaultStorageRoot}/Download") }
+
     var leftPath by remember { mutableStateOf(settings.defaultStorageRoot) }
     var rightPath by remember { mutableStateOf("${settings.defaultStorageRoot}/Download") }
     var activePane by remember { mutableIntStateOf(0) }
@@ -162,6 +220,16 @@ fun VisualFileManagerApp() {
     var isScanningLeft by remember { mutableStateOf(false) }
     var isScanningRight by remember { mutableStateOf(false) }
 
+    fun normalizePath(path: String): String = File(path).absolutePath.trimEnd('/').ifEmpty { "/" }
+
+    fun copyPathToClipboard(path: String, label: String) {
+        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        cm.setPrimaryClip(ClipData.newPlainText(label, path))
+        Toast.makeText(context, "Copied $label path", Toast.LENGTH_SHORT).show()
+        statusMessage = "Copied: $path"
+        recordActivity("CopyPath", path)
+    }
+
     fun recordActivity(tag: String, detail: String) {
         val stamp = SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(Date())
         activityLogs = (listOf(ActivityLogItem(stamp, tag, detail)) + activityLogs).take(120)
@@ -230,45 +298,78 @@ fun VisualFileManagerApp() {
     }
 
     LaunchedEffect(Unit) {
+        val root = File(settings.defaultStorageRoot)
+        val leftStart = File(leftStartupPath).takeIf { it.exists() && it.isDirectory } ?: root
+        val rightStart = File(rightStartupPath).takeIf { it.exists() && it.isDirectory } ?: root
+        leftPath = leftStart.absolutePath
+        rightPath = rightStart.absolutePath
         recordActivity("App", "Visual File Manager started")
     }
 
+    // Left pane scanner (recursive search when searchQuery is non-blank)
     LaunchedEffect(leftPath, settings.showHiddenFiles, refreshTrigger, searchQuery, sortMode) {
         isScanningLeft = true
-        val query = searchQuery
+        val query = searchQuery.trim()
         val currentSort = sortMode
+        val rootSearchDir = File(settings.defaultStorageRoot).takeIf { it.exists() } ?: File(leftPath)
+
         val fastEntries = withContext(Dispatchers.IO) {
-            StorageScanner.listDirectoryFast(File(leftPath), settings.showHiddenFiles, currentSort)
-                .filter { query.isBlank() || it.name.contains(query, ignoreCase = true) }
+            if (query.isNotEmpty()) {
+                searchRecursiveEntries(
+                    rootDir = rootSearchDir,
+                    query = query,
+                    showHidden = settings.showHiddenFiles,
+                    sortMode = currentSort,
+                    isActiveCheck = { isActive }
+                )
+            } else {
+                StorageScanner.listDirectoryFast(File(leftPath), settings.showHiddenFiles, currentSort)
+            }
         }
         if (!isActive) return@LaunchedEffect
         leftItems = fastEntries
 
-        val sizedEntries = withContext(Dispatchers.IO) {
-            StorageScanner.computeSizesForEntries(fastEntries, currentSort) { isActive }
+        if (query.isEmpty()) {
+            val sizedEntries = withContext(Dispatchers.IO) {
+                StorageScanner.computeSizesForEntries(fastEntries, currentSort) { isActive }
+            }
+            if (!isActive) return@LaunchedEffect
+            leftItems = sizedEntries
         }
-        if (!isActive) return@LaunchedEffect
-        leftItems = sizedEntries
         isScanningLeft = false
     }
 
+    // Right pane scanner (recursive search when searchQuery is non-blank)
     LaunchedEffect(rightPath, settings.showHiddenFiles, refreshTrigger, searchQuery, sortMode, settings.paneMode) {
         if (settings.paneMode != PaneMode.DUAL && activePane != 1) return@LaunchedEffect
         isScanningRight = true
-        val query = searchQuery
+        val query = searchQuery.trim()
         val currentSort = sortMode
+        val rootSearchDir = File(settings.defaultStorageRoot).takeIf { it.exists() } ?: File(rightPath)
+
         val fastEntries = withContext(Dispatchers.IO) {
-            StorageScanner.listDirectoryFast(File(rightPath), settings.showHiddenFiles, currentSort)
-                .filter { query.isBlank() || it.name.contains(query, ignoreCase = true) }
+            if (query.isNotEmpty()) {
+                searchRecursiveEntries(
+                    rootDir = rootSearchDir,
+                    query = query,
+                    showHidden = settings.showHiddenFiles,
+                    sortMode = currentSort,
+                    isActiveCheck = { isActive }
+                )
+            } else {
+                StorageScanner.listDirectoryFast(File(rightPath), settings.showHiddenFiles, currentSort)
+            }
         }
         if (!isActive) return@LaunchedEffect
         rightItems = fastEntries
 
-        val sizedEntries = withContext(Dispatchers.IO) {
-            StorageScanner.computeSizesForEntries(fastEntries, currentSort) { isActive }
+        if (query.isEmpty()) {
+            val sizedEntries = withContext(Dispatchers.IO) {
+                StorageScanner.computeSizesForEntries(fastEntries, currentSort) { isActive }
+            }
+            if (!isActive) return@LaunchedEffect
+            rightItems = sizedEntries
         }
-        if (!isActive) return@LaunchedEffect
-        rightItems = sizedEntries
         isScanningRight = false
     }
 
@@ -283,8 +384,6 @@ fun VisualFileManagerApp() {
         selectedPaths = emptySet()
         multiSelectMode = false
     }
-
-    fun normalizePath(path: String): String = File(path).absolutePath.trimEnd('/')
 
     BackHandler(enabled = true) {
         when {
@@ -322,11 +421,12 @@ fun VisualFileManagerApp() {
                 val currentNormalized = normalizePath(activePath)
                 val parentFile = activeFile.parentFile
 
-                if (currentNormalized != rootNormalized && parentFile != null && parentFile.exists()) {
-                    val parentPath = parentFile.absolutePath
-                    if (activePane == 0) leftPath = parentPath else rightPath = parentPath
-                    statusMessage = "Back to ${parentFile.name.ifEmpty { "/" }}"
-                    recordActivity("Nav", "Back -> $parentPath")
+                if (currentNormalized != rootNormalized && currentNormalized != "/" && parentFile != null && parentFile.exists()) {
+                    val parentNorm = normalizePath(parentFile.absolutePath)
+                    val targetPath = if (parentNorm == "/" && rootNormalized != "/") settings.defaultStorageRoot else parentFile.absolutePath
+                    if (activePane == 0) leftPath = targetPath else rightPath = targetPath
+                    statusMessage = "Back to ${File(targetPath).name.ifEmpty { "Home" }}"
+                    recordActivity("Nav", "Back -> $targetPath")
                 } else {
                     val now = System.currentTimeMillis()
                     if (now - lastBackPressMs <= 2000L) {
@@ -632,9 +732,12 @@ fun VisualFileManagerApp() {
                         }
 
                         if (settings.paneMode == PaneMode.SINGLE) {
+                            val singleTitle = if (activePane == 0) "Pane 1" else "Pane 2"
+                            val singlePath = if (activePane == 0) leftPath else rightPath
                             FilePane(
-                                title = if (activePane == 0) "Pane 1" else "Pane 2",
-                                currentPath = if (activePane == 0) leftPath else rightPath,
+                                title = singleTitle,
+                                currentPath = singlePath,
+                                rootPath = settings.defaultStorageRoot,
                                 items = if (activePane == 0) leftItems else rightItems,
                                 showGreenBar = settings.showGreenStorageBar,
                                 multiSelectMode = multiSelectMode,
@@ -644,6 +747,7 @@ fun VisualFileManagerApp() {
                                     if (activePane == 0) leftPath = newPath else rightPath = newPath
                                     recordActivity("Nav", newPath)
                                 },
+                                onCopyPath = { p -> copyPathToClipboard(p, singleTitle) },
                                 onOpenFile = { entry -> handleOpenFile(entry) },
                                 onAction = { entry -> selectedEntry = entry },
                                 modifier = Modifier.fillMaxSize()
@@ -653,12 +757,14 @@ fun VisualFileManagerApp() {
                                 FilePane(
                                     title = "Left",
                                     currentPath = leftPath,
+                                    rootPath = settings.defaultStorageRoot,
                                     items = leftItems,
                                     showGreenBar = settings.showGreenStorageBar,
                                     multiSelectMode = multiSelectMode,
                                     selectedPaths = selectedPaths,
                                     onToggleSelect = { activePane = 0; toggleSelection(it) },
                                     onNavigate = { leftPath = it; activePane = 0; recordActivity("Nav", "L -> $it") },
+                                    onCopyPath = { p -> copyPathToClipboard(p, "Left") },
                                     onOpenFile = { entry -> activePane = 0; handleOpenFile(entry) },
                                     onAction = { entry -> activePane = 0; selectedEntry = entry },
                                     modifier = Modifier.weight(settings.dualSplitRatio).fillMaxHeight()
@@ -667,12 +773,14 @@ fun VisualFileManagerApp() {
                                 FilePane(
                                     title = "Right",
                                     currentPath = rightPath,
+                                    rootPath = settings.defaultStorageRoot,
                                     items = rightItems,
                                     showGreenBar = settings.showGreenStorageBar,
                                     multiSelectMode = multiSelectMode,
                                     selectedPaths = selectedPaths,
                                     onToggleSelect = { activePane = 1; toggleSelection(it) },
                                     onNavigate = { rightPath = it; activePane = 1; recordActivity("Nav", "R -> $it") },
+                                    onCopyPath = { p -> copyPathToClipboard(p, "Right") },
                                     onOpenFile = { entry -> activePane = 1; handleOpenFile(entry) },
                                     onAction = { entry -> activePane = 1; selectedEntry = entry },
                                     modifier = Modifier.weight((1f - settings.dualSplitRatio).coerceAtLeast(0.25f)).fillMaxHeight()
@@ -698,7 +806,6 @@ fun VisualFileManagerApp() {
             VideoPlayerDialog(file = file, onDismiss = { videoPlayerFile = null })
         }
 
-        // Archive Extract Prompt Dialog
         archiveExtractTarget?.let { entry ->
             AlertDialog(
                 containerColor = dialogContainer,
@@ -762,7 +869,6 @@ fun VisualFileManagerApp() {
             )
         }
 
-        // Storage Permission Dialog
         if (showStoragePermDialog && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             AlertDialog(
                 containerColor = dialogContainer,
@@ -784,7 +890,6 @@ fun VisualFileManagerApp() {
             )
         }
 
-        // File Action Sheet
         selectedEntry?.let { entry ->
             val file = entry.file
             val isArchive = file.extension.lowercase() in listOf("apk", "zip", "jar", "obb")
@@ -901,7 +1006,6 @@ fun VisualFileManagerApp() {
             }
         }
 
-        // ZArchiver-style File Information Dialog
         detailsTarget?.let { info ->
             val summaryText = buildString {
                 appendLine("Name: ${info.name}")
@@ -958,7 +1062,6 @@ fun VisualFileManagerApp() {
             )
         }
 
-        // Menu Sheet
         if (showMenuSheet) {
             ModalBottomSheet(
                 containerColor = dialogContainer,
@@ -1020,7 +1123,7 @@ fun VisualFileManagerApp() {
             )
         }
 
-        // Editor & remaining dialogs remain identical to your file
+        // Editor & remaining dialogs
         if (isEditorOpen) {
             val fileName = editorFile?.name ?: "untitled"
             val lines = remember(editorValue.text) { editorValue.text.split('\n') }
@@ -1803,6 +1906,17 @@ fun VisualFileManagerApp() {
         if (showSettingsDialog) {
             var exportPathDraft by remember(settings.apkExportPath) { mutableStateOf(settings.apkExportPath) }
             var patternDraft by remember(settings.apkNamePattern) { mutableStateOf(settings.apkNamePattern) }
+            var pathSelectionExpanded by remember { mutableStateOf(false) }
+            var leftStartupDraft by remember(leftStartupPath) { mutableStateOf(leftStartupPath) }
+            var rightStartupDraft by remember(rightStartupPath) { mutableStateOf(rightStartupPath) }
+
+            val root = settings.defaultStorageRoot
+            val presets = listOf(
+                "Home" to root,
+                "Download" to "$root/Download",
+                "Documents" to "$root/Documents",
+                "DCIM" to "$root/DCIM"
+            )
 
             AlertDialog(
                 containerColor = dialogContainer,
@@ -1839,6 +1953,55 @@ fun VisualFileManagerApp() {
                                 Text("Auto-Sign APK Option", modifier = Modifier.weight(1f))
                                 Switch(checked = settings.autoSignApk, onCheckedChange = { settings = settings.copy(autoSignApk = it) })
                             }
+                        }
+                        item {
+                            HorizontalDivider()
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { pathSelectionExpanded = !pathSelectionExpanded }
+                                    .padding(vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text("Path selection", fontWeight = FontWeight.SemiBold, color = colorScheme.primary)
+                                    Text("Startup path - left & right window", style = MaterialTheme.typography.labelSmall, color = colorScheme.onSurfaceVariant)
+                                }
+                                Icon(
+                                    imageVector = if (pathSelectionExpanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                                    contentDescription = null
+                                )
+                            }
+                            if (pathSelectionExpanded) {
+                                Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(bottom = 6.dp)) {
+                                    OutlinedTextField(
+                                        value = leftStartupDraft,
+                                        onValueChange = { leftStartupDraft = it },
+                                        label = { Text("Startup path - left window") },
+                                        singleLine = true,
+                                        modifier = Modifier.fillMaxWidth()
+                                    )
+                                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
+                                        presets.forEach { (label, path) ->
+                                            AssistChip(onClick = { leftStartupDraft = path }, label = { Text("L: $label") })
+                                        }
+                                    }
+                                    OutlinedTextField(
+                                        value = rightStartupDraft,
+                                        onValueChange = { rightStartupDraft = it },
+                                        label = { Text("Startup path - right window") },
+                                        singleLine = true,
+                                        modifier = Modifier.fillMaxWidth()
+                                    )
+                                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
+                                        presets.forEach { (label, path) ->
+                                            AssistChip(onClick = { rightStartupDraft = path }, label = { Text("R: $label") })
+                                        }
+                                    }
+                                }
+                            }
+                            HorizontalDivider()
                         }
                         item {
                             OutlinedTextField(
@@ -1881,6 +2044,12 @@ fun VisualFileManagerApp() {
                 },
                 confirmButton = {
                     TextButton(onClick = {
+                        val cleanLeft = leftStartupDraft.ifBlank { settings.defaultStorageRoot }
+                        val cleanRight = rightStartupDraft.ifBlank { settings.defaultStorageRoot }
+                        leftStartupPath = cleanLeft
+                        rightStartupPath = cleanRight
+                        if (File(cleanLeft).exists()) leftPath = cleanLeft
+                        if (File(cleanRight).exists()) rightPath = cleanRight
                         settings = settings.copy(
                             apkExportPath = exportPathDraft.ifBlank { settings.apkExportPath },
                             apkNamePattern = patternDraft.ifBlank { "{A}_{V}" }
@@ -2328,25 +2497,65 @@ private fun MenuActionRow(label: String, onClick: () -> Unit) {
 private fun FilePane(
     title: String,
     currentPath: String,
+    rootPath: String,
     items: List<FileEntry>,
     showGreenBar: Boolean,
     multiSelectMode: Boolean,
     selectedPaths: Set<String>,
     onToggleSelect: (String) -> Unit,
     onNavigate: (String) -> Unit,
+    onCopyPath: (String) -> Unit,
     onOpenFile: (FileEntry) -> Unit,
     onAction: (FileEntry) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val currentFile = File(currentPath)
+    val currentNorm = currentFile.absolutePath.trimEnd('/').ifEmpty { "/" }
+    val rootNorm = File(rootPath).absolutePath.trimEnd('/').ifEmpty { "/" }
+    val canGoUp = currentNorm != rootNorm && currentNorm != "/" && currentFile.parentFile != null
+
     Column(modifier = modifier.padding(6.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            if (currentFile.parentFile != null) {
-                IconButton(onClick = { onNavigate(currentFile.parentFile!!.absolutePath) }, modifier = Modifier.size(32.dp)) {
-                    Icon(Icons.Default.ArrowUpward, contentDescription = "Up")
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            if (canGoUp) {
+                IconButton(
+                    onClick = {
+                        val parent = currentFile.parentFile!!
+                        val parentNorm = parent.absolutePath.trimEnd('/').ifEmpty { "/" }
+                        val target = if (parentNorm == "/" && rootNorm != "/") rootPath else parent.absolutePath
+                        onNavigate(target)
+                    },
+                    modifier = Modifier.size(30.dp)
+                ) {
+                    Icon(Icons.Default.ArrowUpward, contentDescription = "Up", modifier = Modifier.size(18.dp))
+                }
+            } else {
+                IconButton(
+                    onClick = { onNavigate(rootPath) },
+                    modifier = Modifier.size(30.dp)
+                ) {
+                    Icon(Icons.Default.Home, contentDescription = "Home", modifier = Modifier.size(18.dp))
                 }
             }
-            Text("$title: $currentPath", style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(
+                text = "$title: $currentPath",
+                style = MaterialTheme.typography.labelSmall,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
+            )
+            IconButton(
+                onClick = { onCopyPath(currentPath) },
+                modifier = Modifier.size(28.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Default.ContentCopy,
+                    contentDescription = "Copy path",
+                    modifier = Modifier.size(16.dp)
+                )
+            }
         }
         LazyColumn(verticalArrangement = Arrangement.spacedBy(4.dp)) {
             items(items, key = { it.file.absolutePath }) { entry ->
