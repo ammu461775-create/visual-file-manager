@@ -49,14 +49,15 @@ object FileOps {
         if (file.isDirectory) return FileTypeMeta("DIR", "Folder", "Folder")
         return when (file.extension.lowercase()) {
             "jpg", "jpeg", "png", "webp", "gif", "bmp", "heic" -> FileTypeMeta("IMG", "Image", "Images")
-            "mp4", "mkv", "avi", "mov", "webm", "3gp" -> FileTypeMeta("VID", "Video", "Videos")
+            "mp4", "mkv", "avi", "mov", "webm", "flv", "3gp", "ts", "m4v" -> FileTypeMeta("VID", "Video", "Videos")
             "mp3", "wav", "m4a", "aac", "ogg", "flac" -> FileTypeMeta("AUD", "Audio", "Audio")
             "apk", "apks", "xapk" -> FileTypeMeta("APK", "Android App", "APKs")
             "pdf" -> FileTypeMeta("PDF", "PDF Doc", "Documents")
             "doc", "docx", "rtf", "odt" -> FileTypeMeta("DOC", "Document", "Documents")
             "xls", "xlsx", "csv" -> FileTypeMeta("XLS", "Spreadsheet", "Documents")
             "ppt", "pptx" -> FileTypeMeta("PPT", "Presentation", "Documents")
-            "txt", "md", "log", "json", "xml", "kt", "java", "py", "js", "html" -> FileTypeMeta("TXT", "Text/Code", "Documents")
+            "txt", "md", "log", "json", "xml", "kt", "java", "py", "js", "html", "css", "smali" ->
+                FileTypeMeta(file.extension.uppercase().take(4), "Text/Code", "Documents")
             "zip", "rar", "7z", "tar", "gz", "jar", "obb" -> FileTypeMeta("ZIP", "Archive", "Archives")
             else -> {
                 val ext = file.extension.uppercase().take(4).ifBlank { "FILE" }
@@ -69,6 +70,7 @@ object FileOps {
         if (!src.exists() || !destDir.isDirectory) return false
         val target = File(destDir, src.name)
         return try {
+            if (src.canonicalPath == target.canonicalPath) return true
             if (src.isDirectory) src.copyRecursively(target, overwrite = true)
             else src.copyTo(target, overwrite = true)
             true
@@ -78,8 +80,12 @@ object FileOps {
     }
 
     fun moveItem(src: File, destDir: File): Boolean {
-        if (!copyItem(src, destDir)) return false
+        if (!src.exists() || !destDir.isDirectory) return false
+        val target = File(destDir, src.name)
         return try {
+            if (src.canonicalPath == target.canonicalPath) return true
+            if (src.renameTo(target)) return true
+            if (!copyItem(src, destDir)) return false
             src.deleteRecursively()
         } catch (_: Exception) {
             false
@@ -87,9 +93,12 @@ object FileOps {
     }
 
     fun renameItem(src: File, newName: String): Boolean {
-        if (newName.isBlank()) return false
-        val dest = File(src.parentFile, newName)
+        val clean = newName.trim()
+        if (clean.isEmpty() || clean == "." || clean == "..") return false
+        val parent = src.parentFile ?: return false
+        val dest = File(parent, clean)
         return try {
+            if (src.canonicalPath == dest.canonicalPath) return true
             src.renameTo(dest)
         } catch (_: Exception) {
             false
@@ -98,16 +107,18 @@ object FileOps {
 
     fun deleteItem(target: File): Boolean {
         return try {
-            target.deleteRecursively()
+            if (!target.exists()) true else target.deleteRecursively()
         } catch (_: Exception) {
             false
         }
     }
 
     fun createFolder(parentDir: File, name: String): Boolean {
-        if (name.isBlank()) return false
+        val clean = name.trim()
+        if (clean.isEmpty() || !parentDir.exists()) return false
         return try {
-            File(parentDir, name).mkdirs()
+            val dir = File(parentDir, clean)
+            dir.exists() || dir.mkdirs()
         } catch (_: Exception) {
             false
         }
@@ -213,7 +224,8 @@ object FileOps {
             ZipInputStream(BufferedInputStream(FileInputStream(archiveFile))).use { zis ->
                 var entry: ZipEntry? = zis.nextEntry
                 while (entry != null) {
-                    val outFile = File(destDir, entry.name)
+                    val safeName = entry.name.replace('\\', '/')
+                    val outFile = File(destDir, safeName)
                     val canonicalOut = outFile.canonicalPath
                     if (!canonicalOut.startsWith(prefix) && canonicalOut != canonicalDest) {
                         zis.closeEntry()
@@ -256,11 +268,12 @@ object FileOps {
     }
 
     fun batchRenamePrefix(dir: File, prefix: String): Int {
+        if (prefix.isBlank() || !dir.isDirectory) return 0
         var count = 0
         dir.listFiles()?.forEach { file ->
             if (file.isFile && !file.name.startsWith(prefix)) {
                 val target = File(dir, "$prefix${file.name}")
-                if (file.renameTo(target)) count++
+                if (!target.exists() && file.renameTo(target)) count++
             }
         }
         return count
@@ -268,8 +281,9 @@ object FileOps {
 
     fun readTextSafe(file: File): String {
         return try {
+            if (!file.exists() || !file.isFile) return ""
             if (file.length() > 1024 * 1024) "File too large (>1 MB) for built-in editor."
-            else file.readText(Charsets.UTF_8)
+            else file.bufferedReader(Charsets.UTF_8).use { it.readText() }
         } catch (e: Exception) {
             "Error reading file: ${e.message}"
         }
@@ -277,11 +291,17 @@ object FileOps {
 
     fun writeTextSafe(file: File, content: String, createBackup: Boolean = false): Boolean {
         return try {
+            file.parentFile?.mkdirs()
             if (createBackup && file.exists()) {
                 val bak = File(file.parentFile, "${file.name}.bak")
                 file.copyTo(bak, overwrite = true)
             }
-            file.writeText(content, Charsets.UTF_8)
+            val tmp = File(file.parentFile, ".${file.name}.tmp")
+            tmp.bufferedWriter(Charsets.UTF_8).use { it.write(content) }
+            if (file.exists() && !tmp.renameTo(file)) {
+                tmp.copyTo(file, overwrite = true)
+                tmp.delete()
+            }
             true
         } catch (_: Exception) {
             false
