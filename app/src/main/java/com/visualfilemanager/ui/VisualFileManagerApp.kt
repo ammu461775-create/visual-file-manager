@@ -19,6 +19,7 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -192,6 +193,18 @@ fun VisualFileManagerApp() {
     var themeOrigin by remember { mutableStateOf(Offset.Zero) }
     var waterDropKey by remember { mutableIntStateOf(0) }
     var waterDropColor by remember { mutableStateOf(Color.White) }
+
+    var showFeatureHints by remember { mutableStateOf(true) }
+    var hintStep by remember { mutableIntStateOf(0) }
+    val featureHints = remember {
+        listOf(
+            "Menu (☰)" to "Extract APK, Text Editor, Terminal, Activity Record aur Smali guide yahan milenge.",
+            "Theme Toggle" to "Light/Dark theme switch karein — water-drop effect ke saath.",
+            "Multi-Select (☑)" to "Multiple files/folders select karke Copy, Move, ZIP ya Delete karein.",
+            "Single / Dual Pane" to "Dual mode mein kisi bhi panel par tap ya scroll karte hi woh active/raised ho jata hai.",
+            "Settings & APK (i)" to "Export path aur name pattern set karein; box ke andar (i) icon se placeholders samjhein."
+        )
+    }
 
     var multiSelectMode by remember { mutableStateOf(false) }
     var selectedPaths by remember { mutableStateOf(setOf<String>()) }
@@ -424,6 +437,10 @@ fun VisualFileManagerApp() {
 
     BackHandler(enabled = true) {
         when {
+            showFeatureHints -> {
+                showFeatureHints = false
+                hintStep = 0
+            }
             imageViewerFile != null -> imageViewerFile = null
             videoPlayerFile != null -> videoPlayerFile = null
             archiveExtractTarget != null -> archiveExtractTarget = null
@@ -912,6 +929,82 @@ fun VisualFileManagerApp() {
                 flashColor = waterDropColor,
                 onFinished = { waterDropKey = 0 }
             )
+
+            if (currentTab == 0 && showFeatureHints && !isEditorOpen && !showSettingsDialog) {
+                val (hintTitle, hintBody) = featureHints[hintStep.coerceIn(0, featureHints.lastIndex)]
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(Color.Black.copy(alpha = 0.45f))
+                        .clickable(enabled = false, onClick = {}),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = dialogContainer,
+                        tonalElevation = 8.dp,
+                        shadowElevation = 12.dp,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 24.dp)
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(18.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Info,
+                                    contentDescription = null,
+                                    tint = colorScheme.primary
+                                )
+                                Text(
+                                    text = hintTitle,
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Spacer(Modifier.weight(1f))
+                                Text(
+                                    text = "${hintStep + 1}/${featureHints.size}",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Text(
+                                text = hintBody,
+                                style = MaterialTheme.typography.bodyMedium
+                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.End,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                TextButton(
+                                    onClick = {
+                                        showFeatureHints = false
+                                        hintStep = 0
+                                    }
+                                ) { Text("Skip") }
+                                Spacer(Modifier.width(6.dp))
+                                Button(
+                                    onClick = {
+                                        if (hintStep < featureHints.lastIndex) hintStep++
+                                        else {
+                                            showFeatureHints = false
+                                            hintStep = 0
+                                        }
+                                    }
+                                ) {
+                                    Text(if (hintStep < featureHints.lastIndex) "Next" else "Got it")
+                                }
+                            }
+                        }
+                    }
+                }
+            }
         }
 
         imageViewerFile?.let { file ->
@@ -2803,7 +2896,17 @@ private fun FilePane(
                     }
                 }
             } else {
-                LazyColumn(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                val listState = rememberLazyListState()
+                LaunchedEffect(listState.isScrollInProgress, isActivePane) {
+                    if (listState.isScrollInProgress && !isActivePane) {
+                        onFocusPane()
+                    }
+                }
+
+                LazyColumn(
+                    state = listState,
+                    verticalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
                     items(items, key = { it.file.absolutePath }) { entry ->
                         val fillFraction = (entry.percentOfParent / 100f).coerceIn(0f, 1f)
                         val isSelected = entry.file.absolutePath in selectedPaths
