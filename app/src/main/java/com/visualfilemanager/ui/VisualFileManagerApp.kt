@@ -10,8 +10,10 @@ import android.os.Build
 import android.provider.Settings
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.horizontalScroll
@@ -19,6 +21,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
@@ -30,6 +33,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
@@ -67,6 +71,7 @@ import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import kotlin.math.roundToInt
 
 private enum class ApkSortMode(val label: String) {
     NAME("Name"),
@@ -79,6 +84,35 @@ private data class ActivityLogItem(
     val tag: String,
     val detail: String
 )
+
+private data class BadgePalette(
+    val container: Color,
+    val content: Color
+)
+
+private fun badgePaletteFor(file: File, badge: String, darkTheme: Boolean): BadgePalette {
+    val ext = file.extension.lowercase()
+    return when {
+        ext in setOf("apk", "apks", "xapk") || badge == "APK" ->
+            if (darkTheme) BadgePalette(Color(0xFF143A24), Color(0xFF7CE8A4))
+            else BadgePalette(Color(0xFFDFF6E7), Color(0xFF146C3B))
+        ext in setOf("zip", "rar", "7z", "tar", "gz", "jar", "obb") ->
+            if (darkTheme) BadgePalette(Color(0xFF2D1E47), Color(0xFFD1B3FF))
+            else BadgePalette(Color(0xFFEDE4FF), Color(0xFF532A9C))
+        ext in setOf("jpg", "jpeg", "png", "webp", "gif", "bmp", "heic") ->
+            if (darkTheme) BadgePalette(Color(0xFF17324A), Color(0xFF8CCBFF))
+            else BadgePalette(Color(0xFFDDF0FF), Color(0xFF13558A))
+        ext in setOf("mp4", "mkv", "avi", "mov", "webm", "flv", "3gp", "ts", "m4v") ->
+            if (darkTheme) BadgePalette(Color(0xFF432B12), Color(0xFFFFC27A))
+            else BadgePalette(Color(0xFFFFECD6), Color(0xFF8A4B08))
+        ext in setOf("kt", "java", "py", "js", "html", "css", "json", "xml", "smali", "txt", "md", "log", "csv") ->
+            if (darkTheme) BadgePalette(Color(0xFF13383A), Color(0xFF7AE5E8))
+            else BadgePalette(Color(0xFFD8F5F6), Color(0xFF0E6166))
+        else ->
+            if (darkTheme) BadgePalette(Color(0xFF262D35), Color(0xFFD3DCE5))
+            else BadgePalette(Color(0xFFE6ECE8), Color(0xFF2F3E35))
+    }
+}
 
 private fun searchRecursiveEntries(
     rootDir: File,
@@ -575,86 +609,133 @@ fun VisualFileManagerApp() {
                 },
                 bottomBar = {
                     Column(modifier = Modifier.fillMaxWidth()) {
-                        if (currentTab == 0 && multiSelectMode && selectedPaths.isNotEmpty()) {
+                        if (currentTab == 0 && multiSelectMode) {
+                            val activeItems = if (activePane == 0) leftItems else rightItems
+                            val allSelected = activeItems.isNotEmpty() && activeItems.all { it.file.absolutePath in selectedPaths }
                             Surface(tonalElevation = 4.dp, color = colorScheme.secondaryContainer) {
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
+                                        .horizontalScroll(rememberScrollState())
                                         .padding(horizontal = 8.dp, vertical = 4.dp),
-                                    horizontalArrangement = Arrangement.SpaceEvenly,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Text(
-                                        "${selectedPaths.size}",
-                                        style = MaterialTheme.typography.labelLarge,
-                                        fontWeight = FontWeight.Bold
-                                    )
+                                    Surface(
+                                        shape = RoundedCornerShape(999.dp),
+                                        color = colorScheme.primary.copy(alpha = 0.18f)
+                                    ) {
+                                        Text(
+                                            "${selectedPaths.size} sel",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = FontWeight.Bold,
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                        )
+                                    }
                                     TextButton(
                                         onClick = {
-                                            val dest = oppositeDir()
-                                            val paths = selectedPaths.toList()
-                                            clearSelection()
-                                            scope.launch {
-                                                val okCount = withContext(Dispatchers.IO) {
-                                                    paths.count { FileOps.copyItem(File(it), dest) }
+                                            selectedPaths = if (allSelected) emptySet()
+                                            else activeItems.map { it.file.absolutePath }.toSet()
+                                        }
+                                    ) { Text(if (allSelected) "None" else "All") }
+                                    if (selectedPaths.isNotEmpty()) {
+                                        TextButton(
+                                            onClick = {
+                                                val dest = oppositeDir()
+                                                val paths = selectedPaths.toList()
+                                                clearSelection()
+                                                scope.launch {
+                                                    val okCount = withContext(Dispatchers.IO) {
+                                                        paths.count { FileOps.copyItem(File(it), dest) }
+                                                    }
+                                                    showStatusAndToast("Copy", "Copied $okCount/${paths.size} to ${dest.name}")
+                                                    StorageScanner.invalidateCache()
+                                                    refreshTrigger++
                                                 }
-                                                showStatusAndToast("Copy", "Copied $okCount/${paths.size} to ${dest.name}")
-                                                StorageScanner.invalidateCache()
-                                                refreshTrigger++
                                             }
-                                        }
-                                    ) { Text("Copy") }
-                                    TextButton(
-                                        onClick = {
-                                            val dest = oppositeDir()
-                                            val paths = selectedPaths.toList()
-                                            clearSelection()
-                                            scope.launch {
-                                                val okCount = withContext(Dispatchers.IO) {
-                                                    paths.count { FileOps.moveItem(File(it), dest) }
+                                        ) { Text("Copy") }
+                                        TextButton(
+                                            onClick = {
+                                                val dest = oppositeDir()
+                                                val paths = selectedPaths.toList()
+                                                clearSelection()
+                                                scope.launch {
+                                                    val okCount = withContext(Dispatchers.IO) {
+                                                        paths.count { FileOps.moveItem(File(it), dest) }
+                                                    }
+                                                    showStatusAndToast("Move", "Moved $okCount/${paths.size} to ${dest.name}")
+                                                    StorageScanner.invalidateCache()
+                                                    refreshTrigger++
                                                 }
-                                                showStatusAndToast("Move", "Moved $okCount/${paths.size} to ${dest.name}")
-                                                StorageScanner.invalidateCache()
-                                                refreshTrigger++
                                             }
-                                        }
-                                    ) { Text("Move") }
-                                    TextButton(
-                                        onClick = {
-                                            val destZip = File(oppositeDir(), "archive_${System.currentTimeMillis()}.zip")
-                                            val files = selectedPaths.map { File(it) }
-                                            clearSelection()
-                                            scope.launch {
-                                                val ok = withContext(Dispatchers.IO) { FileOps.zipItems(files, destZip) }
-                                                showStatusAndToast("ZIP", if (ok) "Zipped to ${destZip.name}" else "ZIP failed")
-                                                StorageScanner.invalidateCache()
-                                                refreshTrigger++
-                                            }
-                                        }
-                                    ) { Text("ZIP") }
-                                    TextButton(
-                                        onClick = {
-                                            val paths = selectedPaths.toList()
-                                            clearSelection()
-                                            scope.launch {
-                                                val okCount = withContext(Dispatchers.IO) {
-                                                    paths.count { FileOps.deleteItem(File(it)) }
+                                        ) { Text("Move") }
+                                        TextButton(
+                                            onClick = {
+                                                val destZip = File(oppositeDir(), "archive_${System.currentTimeMillis()}.zip")
+                                                val files = selectedPaths.map { File(it) }
+                                                clearSelection()
+                                                scope.launch {
+                                                    val ok = withContext(Dispatchers.IO) { FileOps.zipItems(files, destZip) }
+                                                    showStatusAndToast("ZIP", if (ok) "Zipped to ${destZip.name}" else "ZIP failed")
+                                                    StorageScanner.invalidateCache()
+                                                    refreshTrigger++
                                                 }
-                                                showStatusAndToast("Delete", "Deleted $okCount/${paths.size}")
-                                                StorageScanner.invalidateCache()
-                                                refreshTrigger++
                                             }
-                                        }
-                                    ) { Text("Delete", color = colorScheme.error) }
+                                        ) { Text("ZIP") }
+                                        TextButton(
+                                            onClick = {
+                                                val paths = selectedPaths.toList()
+                                                clearSelection()
+                                                scope.launch {
+                                                    val okCount = withContext(Dispatchers.IO) {
+                                                        paths.count { FileOps.deleteItem(File(it)) }
+                                                    }
+                                                    showStatusAndToast("Delete", "Deleted $okCount/${paths.size}")
+                                                    StorageScanner.invalidateCache()
+                                                    refreshTrigger++
+                                                }
+                                            }
+                                        ) { Text("Delete", color = colorScheme.error) }
+                                    }
                                 }
                             }
                         }
-                        Surface(tonalElevation = 2.dp) {
+                        Surface(
+                            tonalElevation = 2.dp,
+                            color = colorScheme.surfaceContainerLow
+                        ) {
                             Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp)) {
-                                Text(statusMessage, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(7.dp)
+                                            .clip(CircleShape)
+                                            .background(colorScheme.primary)
+                                    )
+                                    Text(
+                                        statusMessage,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    if (searchQuery.isNotBlank()) {
+                                        val count = if (activePane == 0) leftItems.size else rightItems.size
+                                        Text(
+                                            "$count matches",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = colorScheme.primary
+                                        )
+                                    }
+                                }
                                 if (currentTab == 0 && settings.paneMode == PaneMode.DUAL) {
+                                    val splitPct = (settings.dualSplitRatio * 100f).roundToInt()
                                     Row(verticalAlignment = Alignment.CenterVertically) {
-                                        Text("Split:", style = MaterialTheme.typography.labelSmall)
+                                        Text("Split $splitPct%", style = MaterialTheme.typography.labelSmall)
                                         Slider(
                                             value = settings.dualSplitRatio,
                                             onValueChange = { settings = settings.copy(dualSplitRatio = it.coerceIn(0.25f, 0.75f)) },
@@ -692,7 +773,7 @@ fun VisualFileManagerApp() {
                         }
 
                         Row(
-                            modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp),
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp),
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
@@ -722,13 +803,21 @@ fun VisualFileManagerApp() {
                                 }
                             }
                             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                                AssistChip(onClick = { showStoragePermDialog = true }, label = { Text("Storage Perm") })
+                                AssistChip(onClick = { showStoragePermDialog = true }, label = { Text("Perm") })
                             }
                             OutlinedTextField(
                                 value = searchQuery,
                                 onValueChange = { searchQuery = it },
                                 placeholder = { Text("Search") },
+                                trailingIcon = {
+                                    if (searchQuery.isNotEmpty()) {
+                                        IconButton(onClick = { searchQuery = "" }, modifier = Modifier.size(28.dp)) {
+                                            Icon(Icons.Default.Clear, contentDescription = "Clear search", modifier = Modifier.size(16.dp))
+                                        }
+                                    }
+                                },
                                 singleLine = true,
+                                shape = RoundedCornerShape(12.dp),
                                 modifier = Modifier.weight(1f).height(48.dp)
                             )
                         }
@@ -742,6 +831,10 @@ fun VisualFileManagerApp() {
                                 rootPath = settings.defaultStorageRoot,
                                 items = if (activePane == 0) leftItems else rightItems,
                                 showGreenBar = settings.showGreenStorageBar,
+                                darkTheme = settings.darkTheme,
+                                isActivePane = true,
+                                searchQuery = searchQuery,
+                                onClearSearch = { searchQuery = "" },
                                 multiSelectMode = multiSelectMode,
                                 selectedPaths = selectedPaths,
                                 onToggleSelect = { toggleSelection(it) },
@@ -762,6 +855,10 @@ fun VisualFileManagerApp() {
                                     rootPath = settings.defaultStorageRoot,
                                     items = leftItems,
                                     showGreenBar = settings.showGreenStorageBar,
+                                    darkTheme = settings.darkTheme,
+                                    isActivePane = activePane == 0,
+                                    searchQuery = searchQuery,
+                                    onClearSearch = { searchQuery = "" },
                                     multiSelectMode = multiSelectMode,
                                     selectedPaths = selectedPaths,
                                     onToggleSelect = { activePane = 0; toggleSelection(it) },
@@ -778,6 +875,10 @@ fun VisualFileManagerApp() {
                                     rootPath = settings.defaultStorageRoot,
                                     items = rightItems,
                                     showGreenBar = settings.showGreenStorageBar,
+                                    darkTheme = settings.darkTheme,
+                                    isActivePane = activePane == 1,
+                                    searchQuery = searchQuery,
+                                    onClearSearch = { searchQuery = "" },
                                     multiSelectMode = multiSelectMode,
                                     selectedPaths = selectedPaths,
                                     onToggleSelect = { activePane = 1; toggleSelection(it) },
@@ -1128,6 +1229,7 @@ fun VisualFileManagerApp() {
         // Editor & remaining dialogs
         if (isEditorOpen) {
             val fileName = editorFile?.name ?: "untitled"
+            val isDirty = editorValue.text != editorOriginalText
             val lines = remember(editorValue.text) { editorValue.text.split('\n') }
             val lineCount = lines.size
             val safeCursor = editorValue.selection.start.coerceIn(0, editorValue.text.length)
@@ -1167,7 +1269,7 @@ fun VisualFileManagerApp() {
 
             Dialog(
                 onDismissRequest = {
-                    if (editorDoubleConfirmExit && editorValue.text != editorOriginalText) {
+                    if (editorDoubleConfirmExit && isDirty) {
                         Toast.makeText(context, "Unsaved changes — press Close again", Toast.LENGTH_SHORT).show()
                         editorDoubleConfirmExit = false
                     } else {
@@ -1178,7 +1280,7 @@ fun VisualFileManagerApp() {
             ) {
                 val editorBg = if (settings.darkTheme) Color(0xFF121518) else Color.White
                 val gutterBg = if (settings.darkTheme) Color(0xFF1B2025) else Color(0xFFECECEC)
-                val activeStripBg = if (settings.darkTheme) Color(0xFF2B2A14) else Color(0xFFFFF8C5)
+                val activeStripBg = if (settings.darkTheme) Color(0xFF2B2A14).copy(alpha = 0.7f) else Color(0xFFFFF8C5)
                 val editorTextColor = if (settings.darkTheme) Color(0xFFE6EDF3) else Color(0xFF1A1A1A)
 
                 Surface(color = colorScheme.background, modifier = Modifier.fillMaxSize()) {
@@ -1191,7 +1293,7 @@ fun VisualFileManagerApp() {
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Text(
-                                        text = fileName,
+                                        text = if (isDirty) "$fileName *" else fileName,
                                         maxLines = 1,
                                         softWrap = false,
                                         overflow = TextOverflow.Ellipsis,
@@ -2030,11 +2132,11 @@ fun VisualFileManagerApp() {
                                 modifier = Modifier.fillMaxWidth()
                             )
                             val previewName = patternDraft
-                                .replace("{A}", "TradeLock")
-                                .replace("{P}", "com.tradelock")
+                                .replace("{A}", "MyApp")
+                                .replace("{P}", "com.example.app")
                                 .replace("{V}", "1.0")
                                 .replace("{C}", "1")
-                                .ifBlank { "TradeLock_1.0" }
+                                .ifBlank { "MyApp_1.0" }
                             Text(
                                 "Preview: $previewName.apk",
                                 style = MaterialTheme.typography.labelSmall,
@@ -2502,6 +2604,10 @@ private fun FilePane(
     rootPath: String,
     items: List<FileEntry>,
     showGreenBar: Boolean,
+    darkTheme: Boolean,
+    isActivePane: Boolean,
+    searchQuery: String,
+    onClearSearch: () -> Unit,
     multiSelectMode: Boolean,
     selectedPaths: Set<String>,
     onToggleSelect: (String) -> Unit,
@@ -2515,124 +2621,224 @@ private fun FilePane(
     val currentNorm = currentFile.absolutePath.trimEnd('/').ifEmpty { "/" }
     val rootNorm = File(rootPath).absolutePath.trimEnd('/').ifEmpty { "/" }
     val canGoUp = currentNorm != rootNorm && currentNorm != "/" && currentFile.parentFile != null
+    val folderLabel = currentFile.name.ifEmpty { "/" }
 
-    Column(modifier = modifier.padding(6.dp)) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            if (canGoUp) {
-                IconButton(
-                    onClick = {
-                        val parent = currentFile.parentFile!!
-                        val parentNorm = parent.absolutePath.trimEnd('/').ifEmpty { "/" }
-                        val target = if (parentNorm == "/" && rootNorm != "/") rootPath else parent.absolutePath
-                        onNavigate(target)
-                    },
-                    modifier = Modifier.size(30.dp)
-                ) {
-                    Icon(Icons.Default.ArrowUpward, contentDescription = "Up", modifier = Modifier.size(18.dp))
-                }
-            } else {
-                IconButton(
-                    onClick = { onNavigate(rootPath) },
-                    modifier = Modifier.size(30.dp)
-                ) {
-                    Icon(Icons.Default.Home, contentDescription = "Home", modifier = Modifier.size(18.dp))
-                }
-            }
-            Text(
-                text = "$title: $currentPath",
-                style = MaterialTheme.typography.labelSmall,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f)
+    val paneHeaderBg = if (isActivePane) {
+        MaterialTheme.colorScheme.primary.copy(alpha = if (darkTheme) 0.14f else 0.09f)
+    } else {
+        MaterialTheme.colorScheme.surfaceContainerLow
+    }
+
+    Column(
+        modifier = modifier
+            .padding(6.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .border(
+                width = if (isActivePane) 1.dp else 0.5.dp,
+                color = if (isActivePane) MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)
+                else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
+                shape = RoundedCornerShape(12.dp)
             )
-            IconButton(
-                onClick = { onCopyPath(currentPath) },
-                modifier = Modifier.size(28.dp)
+            .padding(6.dp)
+    ) {
+        Surface(
+            color = paneHeaderBg,
+            shape = RoundedCornerShape(9.dp),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 2.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Icon(
-                    imageVector = Icons.Default.ContentCopy,
-                    contentDescription = "Copy path",
-                    modifier = Modifier.size(16.dp)
-                )
-            }
-        }
-        LazyColumn(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            items(items, key = { it.file.absolutePath }) { entry ->
-                val fillFraction = (entry.percentOfParent / 100f).coerceIn(0f, 1f)
-                val isSelected = entry.file.absolutePath in selectedPaths
-                val meta = remember(entry.file.absolutePath) { FileOps.fileTypeInfo(entry.file) }
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(6.dp))
-                        .background(
-                            if (isSelected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f)
-                            else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
-                        )
-                        .clickable {
-                            if (multiSelectMode) onToggleSelect(entry.file.absolutePath)
-                            else if (entry.isDirectory) onNavigate(entry.file.absolutePath)
-                            else onOpenFile(entry)
-                        }
-                ) {
-                    if (entry.isDirectory && showGreenBar && fillFraction > 0f && !isSelected) {
-                        Row(modifier = Modifier.matchParentSize()) {
+                if (canGoUp) {
+                    IconButton(
+                        onClick = {
+                            val parent = currentFile.parentFile!!
+                            val parentNorm = parent.absolutePath.trimEnd('/').ifEmpty { "/" }
+                            val target = if (parentNorm == "/" && rootNorm != "/") rootPath else parent.absolutePath
+                            onNavigate(target)
+                        },
+                        modifier = Modifier.size(30.dp)
+                    ) {
+                        Icon(Icons.Default.ArrowUpward, contentDescription = "Up", modifier = Modifier.size(18.dp))
+                    }
+                } else {
+                    IconButton(
+                        onClick = { onNavigate(rootPath) },
+                        modifier = Modifier.size(30.dp)
+                    ) {
+                        Icon(Icons.Default.Home, contentDescription = "Home", modifier = Modifier.size(18.dp))
+                    }
+                }
+                Column(modifier = Modifier.weight(1f).padding(horizontal = 2.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                        if (isActivePane) {
                             Box(
                                 modifier = Modifier
-                                    .fillMaxHeight()
-                                    .fillMaxWidth(fillFraction)
-                                    .background(Color(0xFF2E7D32).copy(alpha = 0.35f))
+                                    .size(6.dp)
+                                    .clip(CircleShape)
+                                    .background(MaterialTheme.colorScheme.primary)
                             )
                         }
-                    }
-                    Row(
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 7.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        if (multiSelectMode) {
-                            Checkbox(
-                                checked = isSelected,
-                                onCheckedChange = { onToggleSelect(entry.file.absolutePath) },
-                                modifier = Modifier.size(20.dp)
-                            )
-                            Spacer(Modifier.width(6.dp))
-                        }
-                        Icon(
-                            imageVector = if (entry.isDirectory) Icons.Default.Folder else Icons.Default.InsertDriveFile,
-                            contentDescription = null,
-                            tint = if (entry.isDirectory) Color(0xFF1B5E20) else MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(18.dp)
+                        Text(
+                            text = "$title • $folderLabel",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
-                        Spacer(Modifier.width(6.dp))
-                        Column(modifier = Modifier.weight(1f)) {
-                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                                if (!entry.isDirectory) {
-                                    Surface(
-                                        color = MaterialTheme.colorScheme.primaryContainer,
-                                        shape = RoundedCornerShape(4.dp)
+                    }
+                    Text(
+                        text = currentPath,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                IconButton(
+                    onClick = { onCopyPath(currentPath) },
+                    modifier = Modifier.size(28.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.ContentCopy,
+                        contentDescription = "Copy path",
+                        modifier = Modifier.size(15.dp)
+                    )
+                }
+            }
+        }
+
+        Spacer(Modifier.height(6.dp))
+
+        if (items.isEmpty()) {
+            Box(
+                modifier = Modifier.fillMaxSize().padding(16.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Icon(
+                        imageVector = if (searchQuery.isNotBlank()) Icons.Default.SearchOff else Icons.Default.FolderOpen,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(32.dp)
+                    )
+                    Text(
+                        text = if (searchQuery.isNotBlank()) "No matches for \"$searchQuery\"" else "Folder is empty",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    if (searchQuery.isNotBlank()) {
+                        TextButton(onClick = onClearSearch) { Text("Clear search") }
+                    }
+                }
+            }
+        } else {
+            LazyColumn(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                items(items, key = { it.file.absolutePath }) { entry ->
+                    val fillFraction = (entry.percentOfParent / 100f).coerceIn(0f, 1f)
+                    val isSelected = entry.file.absolutePath in selectedPaths
+                    val meta = remember(entry.file.absolutePath) { FileOps.fileTypeInfo(entry.file) }
+                    val badgePalette = remember(entry.file.absolutePath, meta.badge, darkTheme) {
+                        badgePaletteFor(entry.file, meta.badge, darkTheme)
+                    }
+                    val cardBorder = if (isSelected) {
+                        BorderStroke(1.dp, MaterialTheme.colorScheme.primary)
+                    } else {
+                        BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
+                    }
+
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        border = cardBorder,
+                        color = if (isSelected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f)
+                        else MaterialTheme.colorScheme.surfaceContainerLow,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable {
+                                if (multiSelectMode) onToggleSelect(entry.file.absolutePath)
+                                else if (entry.isDirectory) onNavigate(entry.file.absolutePath)
+                                else onOpenFile(entry)
+                            }
+                    ) {
+                        Box(modifier = Modifier.fillMaxWidth()) {
+                            if (entry.isDirectory && showGreenBar && fillFraction > 0f && !isSelected) {
+                                Box(
+                                    modifier = Modifier
+                                        .matchParentSize()
+                                        .fillMaxWidth(fillFraction)
+                                        .background(
+                                            Brush.horizontalGradient(
+                                                colors = listOf(
+                                                    Color(0xFF2E7D32).copy(alpha = if (darkTheme) 0.28f else 0.18f),
+                                                    Color(0xFF66BB6A).copy(alpha = 0.04f)
+                                                )
+                                            )
+                                        )
+                                )
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(horizontal = 9.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                if (multiSelectMode) {
+                                    Checkbox(
+                                        checked = isSelected,
+                                        onCheckedChange = { onToggleSelect(entry.file.absolutePath) },
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                    Spacer(Modifier.width(7.dp))
+                                }
+                                Icon(
+                                    imageVector = if (entry.isDirectory) Icons.Default.Folder else Icons.Default.InsertDriveFile,
+                                    contentDescription = null,
+                                    tint = if (entry.isDirectory) Color(0xFF43A047) else MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                                Spacer(Modifier.width(8.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
                                     ) {
+                                        if (!entry.isDirectory) {
+                                            Surface(
+                                                color = badgePalette.container,
+                                                shape = RoundedCornerShape(5.dp)
+                                            ) {
+                                                Text(
+                                                    text = meta.badge,
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = badgePalette.content,
+                                                    modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                                                )
+                                            }
+                                        }
                                         Text(
-                                            text = meta.badge,
-                                            style = MaterialTheme.typography.labelSmall,
-                                            fontWeight = FontWeight.Bold,
-                                            modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
+                                            entry.name,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            fontWeight = if (entry.isDirectory) FontWeight.Medium else FontWeight.Normal,
+                                            style = MaterialTheme.typography.bodySmall
                                         )
                                     }
+                                    Spacer(Modifier.height(2.dp))
+                                    Text(
+                                        text = "${meta.label} • ${StorageScanner.formatSize(entry.sizeBytes)} • ${entry.percentOfParent.toInt()}%",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = if (entry.isDirectory) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
                                 }
-                                Text(entry.name, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall)
-                            }
-                            Text(
-                                text = "${meta.label} • ${StorageScanner.formatSize(entry.sizeBytes)} • ${entry.percentOfParent.toInt()}%",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = if (entry.isDirectory) Color(0xFF1B5E20) else MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                        if (!multiSelectMode) {
-                            IconButton(onClick = { onAction(entry) }, modifier = Modifier.size(28.dp)) {
-                                Icon(Icons.Default.MoreVert, contentDescription = "Options", modifier = Modifier.size(16.dp))
+                                if (!multiSelectMode) {
+                                    IconButton(onClick = { onAction(entry) }, modifier = Modifier.size(28.dp)) {
+                                        Icon(Icons.Default.MoreVert, contentDescription = "Options", modifier = Modifier.size(16.dp))
+                                    }
+                                }
                             }
                         }
                     }
