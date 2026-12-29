@@ -1,5 +1,6 @@
 package com.visualfilemanager.ui
 
+import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -54,6 +55,11 @@ fun StorageHubScreen(
     var extractFile by remember { mutableStateOf<File?>(null) }
     var hashInfo by remember { mutableStateOf<Pair<String, String>?>(null) }
 
+    fun pushStatus(msg: String) {
+        onStatus(msg)
+        Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+    }
+
     LaunchedEffect(refreshKey) {
         if (overview != null && !forceRescan) {
             isScanning = false
@@ -63,6 +69,9 @@ fun StorageHubScreen(
         progress = ScanProgress(0, "Starting scan...", 0)
         val shouldForce = forceRescan
         forceRescan = false
+        if (shouldForce) {
+            StorageAnalyzer.clearCache()
+        }
         overview = withContext(Dispatchers.IO) {
             StorageAnalyzer.analyze(forceRescan = shouldForce) { p ->
                 progress = p
@@ -151,9 +160,10 @@ fun StorageHubScreen(
                     val ok = trashed != null
                     if (ok && trashed != null) {
                         StorageAnalyzer.onFileMovedToTrash(file, trashed)
+                        StorageScanner.invalidateCache()
                         overview = StorageAnalyzer.getCachedOverview()
                     }
-                    onStatus(if (ok) "Moved to Recycle bin: ${file.name}" else "Failed: ${file.name}")
+                    pushStatus(if (ok) "Moved to Recycle bin: ${file.name}" else "Failed: ${file.name}")
                     drillFiles = drillFiles.filterNot { it.absolutePath == file.absolutePath }
                 }
             },
@@ -162,9 +172,10 @@ fun StorageHubScreen(
                     val ok = withContext(Dispatchers.IO) { FileOps.deleteItem(file) }
                     if (ok) {
                         StorageAnalyzer.onFileDeletedForever(file)
+                        StorageScanner.invalidateCache()
                         overview = StorageAnalyzer.getCachedOverview()
                     }
-                    onStatus(if (ok) "Deleted: ${file.name}" else "Delete failed")
+                    pushStatus(if (ok) "Deleted: ${file.name}" else "Delete failed")
                     drillFiles = drillFiles.filterNot { it.absolutePath == file.absolutePath }
                 }
             }
@@ -187,7 +198,8 @@ fun StorageHubScreen(
                     scope.launch {
                         val outDir = File(target.parentFile, target.nameWithoutExtension)
                         val ok = withContext(Dispatchers.IO) { FileOps.extractArchive(target, outDir) }
-                        onStatus(if (ok) "Extracted to ${outDir.name}" else "Extract failed")
+                        StorageScanner.invalidateCache()
+                        pushStatus(if (ok) "Extracted to ${outDir.name}" else "Extract failed")
                     }
                 }) { Text("Extract Here") }
             },
@@ -226,10 +238,11 @@ fun StorageHubScreen(
                             val ok = withContext(Dispatchers.IO) { FileOps.deleteItem(file) }
                             if (ok) {
                                 StorageAnalyzer.onFileDeletedForever(file)
+                                StorageScanner.invalidateCache()
                                 overview = StorageAnalyzer.getCachedOverview()
                                 drillFiles = drillFiles.filterNot { it.absolutePath == file.absolutePath }
                             }
-                            onStatus(if (ok) "Deleted ${file.name}" else "Delete failed")
+                            pushStatus(if (ok) "Deleted ${file.name}" else "Delete failed")
                         }
                     }) { Text("Delete", color = MaterialTheme.colorScheme.error) }
                 }
