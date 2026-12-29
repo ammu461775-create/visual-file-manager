@@ -220,6 +220,11 @@ fun VisualFileManagerApp() {
     var isScanningLeft by remember { mutableStateOf(false) }
     var isScanningRight by remember { mutableStateOf(false) }
 
+    fun recordActivity(tag: String, detail: String) {
+        val stamp = SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(Date())
+        activityLogs = (listOf(ActivityLogItem(stamp, tag, detail)) + activityLogs).take(120)
+    }
+
     fun normalizePath(path: String): String = File(path).absolutePath.trimEnd('/').ifEmpty { "/" }
 
     fun copyPathToClipboard(path: String, label: String) {
@@ -228,11 +233,6 @@ fun VisualFileManagerApp() {
         Toast.makeText(context, "Copied $label path", Toast.LENGTH_SHORT).show()
         statusMessage = "Copied: $path"
         recordActivity("CopyPath", path)
-    }
-
-    fun recordActivity(tag: String, detail: String) {
-        val stamp = SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(Date())
-        activityLogs = (listOf(ActivityLogItem(stamp, tag, detail)) + activityLogs).take(120)
     }
 
     fun showStatusAndToast(tag: String, msg: String, duration: Int = Toast.LENGTH_SHORT) {
