@@ -13,7 +13,6 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.horizontalScroll
@@ -27,6 +26,7 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
+import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -198,6 +198,7 @@ fun VisualFileManagerApp() {
 
     var showMenuSheet by remember { mutableStateOf(false) }
     var showSettingsDialog by remember { mutableStateOf(false) }
+    var showApkPatternInfoDialog by remember { mutableStateOf(false) }
     var showStoragePermDialog by remember { mutableStateOf(false) }
     var selectedEntry by remember { mutableStateOf<FileEntry?>(null) }
     var detailsTarget by remember { mutableStateOf<FileDetailsInfo?>(null) }
@@ -445,6 +446,7 @@ fun VisualFileManagerApp() {
             showStoragePermDialog -> showStoragePermDialog = false
             showNewFolderDialog -> showNewFolderDialog = false
             showBatchRenameDialog -> showBatchRenameDialog = false
+            showApkPatternInfoDialog -> showApkPatternInfoDialog = false
             showSettingsDialog -> showSettingsDialog = false
             showMenuSheet -> showMenuSheet = false
             showSortMenu -> showSortMenu = false
@@ -833,6 +835,8 @@ fun VisualFileManagerApp() {
                                 showGreenBar = settings.showGreenStorageBar,
                                 darkTheme = settings.darkTheme,
                                 isActivePane = true,
+                                requireFirstTapFocus = false,
+                                onFocusPane = { activePane = if (activePane == 0) 0 else 1 },
                                 searchQuery = searchQuery,
                                 onClearSearch = { searchQuery = "" },
                                 multiSelectMode = multiSelectMode,
@@ -848,7 +852,12 @@ fun VisualFileManagerApp() {
                                 modifier = Modifier.fillMaxSize()
                             )
                         } else {
-                            Row(modifier = Modifier.fillMaxSize()) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .padding(horizontal = 4.dp, vertical = 2.dp),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
                                 FilePane(
                                     title = "Left",
                                     currentPath = leftPath,
@@ -857,6 +866,8 @@ fun VisualFileManagerApp() {
                                     showGreenBar = settings.showGreenStorageBar,
                                     darkTheme = settings.darkTheme,
                                     isActivePane = activePane == 0,
+                                    requireFirstTapFocus = true,
+                                    onFocusPane = { activePane = 0 },
                                     searchQuery = searchQuery,
                                     onClearSearch = { searchQuery = "" },
                                     multiSelectMode = multiSelectMode,
@@ -868,7 +879,6 @@ fun VisualFileManagerApp() {
                                     onAction = { entry -> activePane = 0; selectedEntry = entry },
                                     modifier = Modifier.weight(settings.dualSplitRatio).fillMaxHeight()
                                 )
-                                VerticalDivider()
                                 FilePane(
                                     title = "Right",
                                     currentPath = rightPath,
@@ -877,6 +887,8 @@ fun VisualFileManagerApp() {
                                     showGreenBar = settings.showGreenStorageBar,
                                     darkTheme = settings.darkTheme,
                                     isActivePane = activePane == 1,
+                                    requireFirstTapFocus = true,
+                                    onFocusPane = { activePane = 1 },
                                     searchQuery = searchQuery,
                                     onClearSearch = { searchQuery = "" },
                                     multiSelectMode = multiSelectMode,
@@ -2007,6 +2019,38 @@ fun VisualFileManagerApp() {
             )
         }
 
+        if (showApkPatternInfoDialog) {
+            AlertDialog(
+                containerColor = dialogContainer,
+                onDismissRequest = { showApkPatternInfoDialog = false },
+                title = { Text("APK Name Pattern") },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(
+                            "Extract APK ke waqt exported .apk file ka naam isi pattern se banta hai.",
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text("• {A} — Application name (e.g. MyApp)", style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace)
+                            Text("• {P} — Package name (e.g. com.example.app)", style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace)
+                            Text("• {V} — Version name (e.g. 1.0)", style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace)
+                            Text("• {C} — Version code (e.g. 1)", style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace)
+                        }
+                        HorizontalDivider()
+                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text("Examples:", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold, color = colorScheme.primary)
+                            Text("• {A}_{V} → MyApp_1.0.apk", style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace)
+                            Text("• {A}_{V}_v{C} → MyApp_1.0_v1.apk", style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace)
+                            Text("• {P}_{V} → com.example.app_1.0.apk", style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace)
+                        }
+                    }
+                },
+                confirmButton = {
+                    TextButton(onClick = { showApkPatternInfoDialog = false }) { Text("Close") }
+                }
+            )
+        }
+
         if (showSettingsDialog) {
             var exportPathDraft by remember(settings.apkExportPath) { mutableStateOf(settings.apkExportPath) }
             var patternDraft by remember(settings.apkNamePattern) { mutableStateOf(settings.apkNamePattern) }
@@ -2129,6 +2173,15 @@ fun VisualFileManagerApp() {
                                 onValueChange = { patternDraft = it },
                                 label = { Text("APK Name Pattern ({A}_{V})") },
                                 singleLine = true,
+                                trailingIcon = {
+                                    IconButton(onClick = { showApkPatternInfoDialog = true }) {
+                                        Icon(
+                                            imageVector = Icons.Outlined.Info,
+                                            contentDescription = "APK Name Pattern Info",
+                                            tint = colorScheme.primary
+                                        )
+                                    }
+                                },
                                 modifier = Modifier.fillMaxWidth()
                             )
                             val previewName = patternDraft
@@ -2606,6 +2659,8 @@ private fun FilePane(
     showGreenBar: Boolean,
     darkTheme: Boolean,
     isActivePane: Boolean,
+    requireFirstTapFocus: Boolean,
+    onFocusPane: () -> Unit,
     searchQuery: String,
     onClearSearch: () -> Unit,
     multiSelectMode: Boolean,
@@ -2628,215 +2683,240 @@ private fun FilePane(
     } else {
         MaterialTheme.colorScheme.surfaceContainerLow
     }
+    val paneContainerColor = if (isActivePane) {
+        MaterialTheme.colorScheme.surfaceContainerHigh
+    } else {
+        MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.85f)
+    }
 
-    Column(
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = paneContainerColor,
+        tonalElevation = if (isActivePane) 3.dp else 0.dp,
+        shadowElevation = if (isActivePane) 6.dp else 0.dp,
         modifier = modifier
-            .padding(6.dp)
-            .clip(RoundedCornerShape(12.dp))
-            .border(
-                width = if (isActivePane) 1.dp else 0.5.dp,
-                color = if (isActivePane) MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)
-                else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
-                shape = RoundedCornerShape(12.dp)
-            )
-            .padding(6.dp)
     ) {
-        Surface(
-            color = paneHeaderBg,
-            shape = RoundedCornerShape(9.dp),
-            modifier = Modifier.fillMaxWidth()
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(6.dp)
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 2.dp),
-                verticalAlignment = Alignment.CenterVertically
+            Surface(
+                color = paneHeaderBg,
+                shape = RoundedCornerShape(9.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { onFocusPane() }
             ) {
-                if (canGoUp) {
-                    IconButton(
-                        onClick = {
-                            val parent = currentFile.parentFile!!
-                            val parentNorm = parent.absolutePath.trimEnd('/').ifEmpty { "/" }
-                            val target = if (parentNorm == "/" && rootNorm != "/") rootPath else parent.absolutePath
-                            onNavigate(target)
-                        },
-                        modifier = Modifier.size(30.dp)
-                    ) {
-                        Icon(Icons.Default.ArrowUpward, contentDescription = "Up", modifier = Modifier.size(18.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    if (canGoUp) {
+                        IconButton(
+                            onClick = {
+                                onFocusPane()
+                                val parent = currentFile.parentFile!!
+                                val parentNorm = parent.absolutePath.trimEnd('/').ifEmpty { "/" }
+                                val target = if (parentNorm == "/" && rootNorm != "/") rootPath else parent.absolutePath
+                                onNavigate(target)
+                            },
+                            modifier = Modifier.size(30.dp)
+                        ) {
+                            Icon(Icons.Default.ArrowUpward, contentDescription = "Up", modifier = Modifier.size(18.dp))
+                        }
+                    } else {
+                        IconButton(
+                            onClick = { onFocusPane(); onNavigate(rootPath) },
+                            modifier = Modifier.size(30.dp)
+                        ) {
+                            Icon(Icons.Default.Home, contentDescription = "Home", modifier = Modifier.size(18.dp))
+                        }
                     }
-                } else {
-                    IconButton(
-                        onClick = { onNavigate(rootPath) },
-                        modifier = Modifier.size(30.dp)
-                    ) {
-                        Icon(Icons.Default.Home, contentDescription = "Home", modifier = Modifier.size(18.dp))
-                    }
-                }
-                Column(modifier = Modifier.weight(1f).padding(horizontal = 2.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                        if (isActivePane) {
-                            Box(
-                                modifier = Modifier
-                                    .size(6.dp)
-                                    .clip(CircleShape)
-                                    .background(MaterialTheme.colorScheme.primary)
+                    Column(modifier = Modifier.weight(1f).padding(horizontal = 2.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                            if (isActivePane) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(6.dp)
+                                        .clip(CircleShape)
+                                        .background(MaterialTheme.colorScheme.primary)
+                                )
+                            }
+                            Text(
+                                text = "$title • $folderLabel",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
                         Text(
-                            text = "$title • $folderLabel",
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.SemiBold,
+                            text = currentPath,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
                     }
-                    Text(
-                        text = currentPath,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-                IconButton(
-                    onClick = { onCopyPath(currentPath) },
-                    modifier = Modifier.size(28.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.ContentCopy,
-                        contentDescription = "Copy path",
-                        modifier = Modifier.size(15.dp)
-                    )
-                }
-            }
-        }
-
-        Spacer(Modifier.height(6.dp))
-
-        if (items.isEmpty()) {
-            Box(
-                modifier = Modifier.fillMaxSize().padding(16.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    Icon(
-                        imageVector = if (searchQuery.isNotBlank()) Icons.Default.SearchOff else Icons.Default.FolderOpen,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(32.dp)
-                    )
-                    Text(
-                        text = if (searchQuery.isNotBlank()) "No matches for \"$searchQuery\"" else "Folder is empty",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    if (searchQuery.isNotBlank()) {
-                        TextButton(onClick = onClearSearch) { Text("Clear search") }
-                    }
-                }
-            }
-        } else {
-            LazyColumn(verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                items(items, key = { it.file.absolutePath }) { entry ->
-                    val fillFraction = (entry.percentOfParent / 100f).coerceIn(0f, 1f)
-                    val isSelected = entry.file.absolutePath in selectedPaths
-                    val meta = remember(entry.file.absolutePath) { FileOps.fileTypeInfo(entry.file) }
-                    val badgePalette = remember(entry.file.absolutePath, meta.badge, darkTheme) {
-                        badgePaletteFor(entry.file, meta.badge, darkTheme)
-                    }
-                    val cardBorder = if (isSelected) {
-                        BorderStroke(1.dp, MaterialTheme.colorScheme.primary)
-                    } else {
-                        BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
-                    }
-
-                    Surface(
-                        shape = RoundedCornerShape(10.dp),
-                        border = cardBorder,
-                        color = if (isSelected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f)
-                        else MaterialTheme.colorScheme.surfaceContainerLow,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(10.dp))
-                            .clickable {
-                                if (multiSelectMode) onToggleSelect(entry.file.absolutePath)
-                                else if (entry.isDirectory) onNavigate(entry.file.absolutePath)
-                                else onOpenFile(entry)
-                            }
+                    IconButton(
+                        onClick = { onFocusPane(); onCopyPath(currentPath) },
+                        modifier = Modifier.size(28.dp)
                     ) {
-                        Box(modifier = Modifier.fillMaxWidth()) {
-                            if (entry.isDirectory && showGreenBar && fillFraction > 0f && !isSelected) {
-                                Box(
-                                    modifier = Modifier
-                                        .matchParentSize()
-                                        .fillMaxWidth(fillFraction)
-                                        .background(
-                                            Brush.horizontalGradient(
-                                                colors = listOf(
-                                                    Color(0xFF2E7D32).copy(alpha = if (darkTheme) 0.28f else 0.18f),
-                                                    Color(0xFF66BB6A).copy(alpha = 0.04f)
+                        Icon(
+                            imageVector = Icons.Default.ContentCopy,
+                            contentDescription = "Copy path",
+                            modifier = Modifier.size(15.dp)
+                        )
+                    }
+                }
+            }
+
+            Spacer(Modifier.height(6.dp))
+
+            if (items.isEmpty()) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .clickable { onFocusPane() }
+                        .padding(16.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(
+                            imageVector = if (searchQuery.isNotBlank()) Icons.Default.SearchOff else Icons.Default.FolderOpen,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(32.dp)
+                        )
+                        Text(
+                            text = if (searchQuery.isNotBlank()) "No matches for \"$searchQuery\"" else "Folder is empty",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        if (searchQuery.isNotBlank()) {
+                            TextButton(onClick = onClearSearch) { Text("Clear search") }
+                        }
+                    }
+                }
+            } else {
+                LazyColumn(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                    items(items, key = { it.file.absolutePath }) { entry ->
+                        val fillFraction = (entry.percentOfParent / 100f).coerceIn(0f, 1f)
+                        val isSelected = entry.file.absolutePath in selectedPaths
+                        val meta = remember(entry.file.absolutePath) { FileOps.fileTypeInfo(entry.file) }
+                        val badgePalette = remember(entry.file.absolutePath, meta.badge, darkTheme) {
+                            badgePaletteFor(entry.file, meta.badge, darkTheme)
+                        }
+                        val cardBorder = if (isSelected) {
+                            BorderStroke(1.dp, MaterialTheme.colorScheme.primary)
+                        } else {
+                            BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
+                        }
+
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            border = cardBorder,
+                            color = if (isSelected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f)
+                            else MaterialTheme.colorScheme.surfaceContainerLow,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
+                                .clickable {
+                                    if (requireFirstTapFocus && !isActivePane) {
+                                        onFocusPane()
+                                        return@clickable
+                                    }
+                                    if (multiSelectMode) onToggleSelect(entry.file.absolutePath)
+                                    else if (entry.isDirectory) onNavigate(entry.file.absolutePath)
+                                    else onOpenFile(entry)
+                                }
+                        ) {
+                            Box(modifier = Modifier.fillMaxWidth()) {
+                                if (entry.isDirectory && showGreenBar && fillFraction > 0f && !isSelected) {
+                                    Box(
+                                        modifier = Modifier
+                                            .matchParentSize()
+                                            .fillMaxWidth(fillFraction)
+                                            .background(
+                                                Brush.horizontalGradient(
+                                                    colors = listOf(
+                                                        Color(0xFF2E7D32).copy(alpha = if (darkTheme) 0.28f else 0.18f),
+                                                        Color(0xFF66BB6A).copy(alpha = 0.04f)
+                                                    )
                                                 )
                                             )
+                                    )
+                                }
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().padding(horizontal = 9.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    if (multiSelectMode) {
+                                        Checkbox(
+                                            checked = isSelected,
+                                            onCheckedChange = {
+                                                if (requireFirstTapFocus && !isActivePane) {
+                                                    onFocusPane()
+                                                } else {
+                                                    onToggleSelect(entry.file.absolutePath)
+                                                }
+                                            },
+                                            modifier = Modifier.size(20.dp)
                                         )
-                                )
-                            }
-                            Row(
-                                modifier = Modifier.fillMaxWidth().padding(horizontal = 9.dp, vertical = 8.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                if (multiSelectMode) {
-                                    Checkbox(
-                                        checked = isSelected,
-                                        onCheckedChange = { onToggleSelect(entry.file.absolutePath) },
+                                        Spacer(Modifier.width(7.dp))
+                                    }
+                                    Icon(
+                                        imageVector = if (entry.isDirectory) Icons.Default.Folder else Icons.Default.InsertDriveFile,
+                                        contentDescription = null,
+                                        tint = if (entry.isDirectory) Color(0xFF43A047) else MaterialTheme.colorScheme.primary,
                                         modifier = Modifier.size(20.dp)
                                     )
-                                    Spacer(Modifier.width(7.dp))
-                                }
-                                Icon(
-                                    imageVector = if (entry.isDirectory) Icons.Default.Folder else Icons.Default.InsertDriveFile,
-                                    contentDescription = null,
-                                    tint = if (entry.isDirectory) Color(0xFF43A047) else MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.size(20.dp)
-                                )
-                                Spacer(Modifier.width(8.dp))
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                    ) {
-                                        if (!entry.isDirectory) {
-                                            Surface(
-                                                color = badgePalette.container,
-                                                shape = RoundedCornerShape(5.dp)
-                                            ) {
-                                                Text(
-                                                    text = meta.badge,
-                                                    style = MaterialTheme.typography.labelSmall,
-                                                    fontWeight = FontWeight.Bold,
-                                                    color = badgePalette.content,
-                                                    modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
-                                                )
+                                    Spacer(Modifier.width(8.dp))
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            if (!entry.isDirectory) {
+                                                Surface(
+                                                    color = badgePalette.container,
+                                                    shape = RoundedCornerShape(5.dp)
+                                                ) {
+                                                    Text(
+                                                        text = meta.badge,
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        fontWeight = FontWeight.Bold,
+                                                        color = badgePalette.content,
+                                                        modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                                                    )
+                                                }
                                             }
+                                            Text(
+                                                entry.name,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                fontWeight = if (entry.isDirectory) FontWeight.Medium else FontWeight.Normal,
+                                                style = MaterialTheme.typography.bodySmall
+                                            )
                                         }
+                                        Spacer(Modifier.height(2.dp))
                                         Text(
-                                            entry.name,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                            fontWeight = if (entry.isDirectory) FontWeight.Medium else FontWeight.Normal,
-                                            style = MaterialTheme.typography.bodySmall
+                                            text = "${meta.label} • ${StorageScanner.formatSize(entry.sizeBytes)} • ${entry.percentOfParent.toInt()}%",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = if (entry.isDirectory) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
                                         )
                                     }
-                                    Spacer(Modifier.height(2.dp))
-                                    Text(
-                                        text = "${meta.label} • ${StorageScanner.formatSize(entry.sizeBytes)} • ${entry.percentOfParent.toInt()}%",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = if (entry.isDirectory) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
-                                if (!multiSelectMode) {
-                                    IconButton(onClick = { onAction(entry) }, modifier = Modifier.size(28.dp)) {
-                                        Icon(Icons.Default.MoreVert, contentDescription = "Options", modifier = Modifier.size(16.dp))
+                                    if (!multiSelectMode) {
+                                        IconButton(
+                                            onClick = { onFocusPane(); onAction(entry) },
+                                            modifier = Modifier.size(28.dp)
+                                        ) {
+                                            Icon(Icons.Default.MoreVert, contentDescription = "Options", modifier = Modifier.size(16.dp))
+                                        }
                                     }
                                 }
                             }
