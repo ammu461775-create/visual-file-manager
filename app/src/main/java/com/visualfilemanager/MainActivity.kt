@@ -19,6 +19,8 @@ class MainActivity : ComponentActivity() {
         )
         super.onCreate(savedInstanceState)
 
+        askedInThisSession = savedInstanceState?.getBoolean(KEY_ASKED_IN_SESSION, false) ?: false
+
         if (!StoragePermissionHelper.hasStoragePermission(this) && !askedInThisSession) {
             askedInThisSession = true
             StoragePermissionHelper.requestStoragePermission(this)
@@ -29,11 +31,20 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putBoolean(KEY_ASKED_IN_SESSION, askedInThisSession)
+    }
+
     override fun onRequestPermissionsResult(
         requestCode: Int,
         permissions: Array<String>,
         grantResults: IntArray
     ) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+    }
+
+    companion object {
+        private const val KEY_ASKED_IN_SESSION = "asked_in_this_session"
     }
 }
