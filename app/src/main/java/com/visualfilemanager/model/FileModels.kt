@@ -7,7 +7,8 @@ data class FileEntry(
     val name: String,
     val isDirectory: Boolean,
     val sizeBytes: Long,
-    val percentOfParent: Float
+    val percentOfParent: Float,
+    val lastModified: Long = 0L
 )
 
 enum class PaneMode {
@@ -23,6 +24,8 @@ data class ManagerSettings(
     val autoSignApk: Boolean = true,
     val rootModeRequested: Boolean = false,
     val defaultStorageRoot: String = "/storage/emulated/0",
+    val leftStartupPath: String = "/storage/emulated/0",
+    val rightStartupPath: String = "/storage/emulated/0/Download",
     val darkTheme: Boolean = false,
     val apkExportPath: String = "/storage/emulated/0/VisualFileManager/apks",
     val apkNamePattern: String = "{A}_{V}",
