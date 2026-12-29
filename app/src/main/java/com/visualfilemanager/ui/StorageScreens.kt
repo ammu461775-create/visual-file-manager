@@ -16,6 +16,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -25,6 +26,7 @@ import com.visualfilemanager.util.StorageAnalyzer
 import com.visualfilemanager.util.StorageOverview
 import com.visualfilemanager.util.StorageScanner
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 
@@ -34,6 +36,8 @@ private enum class StorageRoute { MANAGE, DETAILS, FILE_LIST }
 fun StorageHubScreen(
     onStatus: (String) -> Unit
 ) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val cached = remember { StorageAnalyzer.getCachedOverview() }
     var route by remember { mutableStateOf(StorageRoute.MANAGE) }
     var overview by remember { mutableStateOf<StorageOverview?>(cached) }
@@ -43,6 +47,12 @@ fun StorageHubScreen(
     var refreshKey by remember { mutableIntStateOf(0) }
     var drillTitle by remember { mutableStateOf("") }
     var drillFiles by remember { mutableStateOf<List<File>>(emptyList()) }
+
+    var viewerImage by remember { mutableStateOf<File?>(null) }
+    var viewerVideo by remember { mutableStateOf<File?>(null) }
+    var actionFile by remember { mutableStateOf<File?>(null) }
+    var extractFile by remember { mutableStateOf<File?>(null) }
+    var hashInfo by remember { mutableStateOf<Pair<String, String>?>(null) }
 
     LaunchedEffect(refreshKey) {
         if (overview != null && !forceRescan) {
@@ -59,6 +69,16 @@ fun StorageHubScreen(
             }
         }
         isScanning = false
+    }
+
+    fun openStorageFile(file: File) {
+        when (file.extension.lowercase()) {
+            "jpg", "jpeg", "png", "webp", "gif", "bmp", "heic" -> viewerImage = file
+            "mp4", "mkv", "avi", "mov", "webm", "flv", "3gp", "ts", "m4v" -> viewerVideo = file
+            "zip", "apk", "apks", "xapk", "jar", "obb", "7z", "rar", "tar", "gz" -> extractFile = file
+            "pdf", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "rtf", "odt" -> openFileWithExternalApp(context, file)
+            else -> actionFile = file
+        }
     }
 
     if (isScanning || overview == null) {
@@ -123,25 +143,107 @@ fun StorageHubScreen(
             title = drillTitle,
             files = drillFiles,
             onBack = { route = StorageRoute.MANAGE },
+            onOpenFile = { openStorageFile(it) },
+            onMoreActions = { actionFile = it },
             onMoveToTrash = { file ->
-                val trashed = StorageAnalyzer.moveToRecycleBin(file)
-                val ok = trashed != null
-                if (ok) {
-                    StorageAnalyzer.onFileMovedToTrash(file, trashed)
-                    overview = StorageAnalyzer.getCachedOverview()
+                scope.launch {
+                    val trashed = withContext(Dispatchers.IO) { StorageAnalyzer.moveToRecycleBin(file) }
+                    val ok = trashed != null
+                    if (ok && trashed != null) {
+                        StorageAnalyzer.onFileMovedToTrash(file, trashed)
+                        overview = StorageAnalyzer.getCachedOverview()
+                    }
+                    onStatus(if (ok) "Moved to Recycle bin: ${file.name}" else "Failed: ${file.name}")
+                    drillFiles = drillFiles.filterNot { it.absolutePath == file.absolutePath }
                 }
-                onStatus(if (ok) "Moved to Recycle bin: ${file.name}" else "Failed: ${file.name}")
-                drillFiles = drillFiles.filterNot { it.absolutePath == file.absolutePath }
             },
             onDeleteForever = { file ->
-                val ok = FileOps.deleteItem(file)
-                if (ok) {
-                    StorageAnalyzer.onFileDeletedForever(file)
-                    overview = StorageAnalyzer.getCachedOverview()
+                scope.launch {
+                    val ok = withContext(Dispatchers.IO) { FileOps.deleteItem(file) }
+                    if (ok) {
+                        StorageAnalyzer.onFileDeletedForever(file)
+                        overview = StorageAnalyzer.getCachedOverview()
+                    }
+                    onStatus(if (ok) "Deleted: ${file.name}" else "Delete failed")
+                    drillFiles = drillFiles.filterNot { it.absolutePath == file.absolutePath }
                 }
-                onStatus(if (ok) "Deleted: ${file.name}" else "Delete failed")
-                drillFiles = drillFiles.filterNot { it.absolutePath == file.absolutePath }
             }
+        )
+    }
+
+    viewerImage?.let { ImageViewerDialog(file = it, onDismiss = { viewerImage = null }) }
+    viewerVideo?.let { VideoPlayerDialog(file = it, onDismiss = { viewerVideo = null }) }
+
+    extractFile?.let { file ->
+        AlertDialog(
+            onDismissRequest = { extractFile = null },
+            title = { Text("Extract ${file.name}?") },
+            text = { Text("Extract archive to a folder beside it?") },
+            confirmButton = {
+                TextButton(onClick = {
+                    val target = file
+                    extractFile = null
+                    onStatus("Extracting ${target.name}...")
+                    scope.launch {
+                        val outDir = File(target.parentFile, target.nameWithoutExtension)
+                        val ok = withContext(Dispatchers.IO) { FileOps.extractArchive(target, outDir) }
+                        onStatus(if (ok) "Extracted to ${outDir.name}" else "Extract failed")
+                    }
+                }) { Text("Extract Here") }
+            },
+            dismissButton = {
+                Row {
+                    TextButton(onClick = { actionFile = file; extractFile = null }) { Text("More") }
+                    TextButton(onClick = { extractFile = null }) { Text("Cancel") }
+                }
+            }
+        )
+    }
+
+    actionFile?.let { file ->
+        val meta = FileOps.fileTypeInfo(file)
+        AlertDialog(
+            onDismissRequest = { actionFile = null },
+            title = { Text(file.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("${meta.label} • ${StorageScanner.formatSize(file.length())}", style = MaterialTheme.typography.bodySmall)
+                    TextButton(onClick = {
+                        actionFile = null
+                        openFileWithExternalApp(context, file)
+                    }) { Text("Open with external app") }
+                    TextButton(onClick = {
+                        actionFile = null
+                        scope.launch {
+                            val md5 = withContext(Dispatchers.IO) { FileOps.computeHash(file, "MD5") }
+                            val sha = withContext(Dispatchers.IO) { FileOps.computeHash(file, "SHA-256") }
+                            hashInfo = file.name to "MD5: $md5\n\nSHA-256: $sha"
+                        }
+                    }) { Text("MD5 / SHA-256") }
+                    TextButton(onClick = {
+                        actionFile = null
+                        scope.launch {
+                            val ok = withContext(Dispatchers.IO) { FileOps.deleteItem(file) }
+                            if (ok) {
+                                StorageAnalyzer.onFileDeletedForever(file)
+                                overview = StorageAnalyzer.getCachedOverview()
+                                drillFiles = drillFiles.filterNot { it.absolutePath == file.absolutePath }
+                            }
+                            onStatus(if (ok) "Deleted ${file.name}" else "Delete failed")
+                        }
+                    }) { Text("Delete", color = MaterialTheme.colorScheme.error) }
+                }
+            },
+            confirmButton = { TextButton(onClick = { actionFile = null }) { Text("Close") } }
+        )
+    }
+
+    hashInfo?.let { (name, hashes) ->
+        AlertDialog(
+            onDismissRequest = { hashInfo = null },
+            title = { Text("Hashes: $name") },
+            text = { Text(hashes, style = MaterialTheme.typography.bodySmall) },
+            confirmButton = { TextButton(onClick = { hashInfo = null }) { Text("OK") } }
         )
     }
 }
@@ -300,6 +402,8 @@ private fun CategoryFilesView(
     title: String,
     files: List<File>,
     onBack: () -> Unit,
+    onOpenFile: (File) -> Unit,
+    onMoreActions: (File) -> Unit,
     onMoveToTrash: (File) -> Unit,
     onDeleteForever: (File) -> Unit
 ) {
@@ -317,7 +421,7 @@ private fun CategoryFilesView(
                 items(files, key = { it.absolutePath }) { f ->
                     val meta = remember(f.absolutePath) { FileOps.fileTypeInfo(f) }
                     Card(
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier.fillMaxWidth().clickable { onOpenFile(f) },
                         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)
                     ) {
                         Row(
@@ -349,6 +453,9 @@ private fun CategoryFilesView(
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
+                            }
+                            IconButton(onClick = { onMoreActions(f) }) {
+                                Icon(Icons.Default.MoreVert, contentDescription = "More")
                             }
                             if (title == "Recycle bin") {
                                 IconButton(onClick = { onDeleteForever(f) }) {
