@@ -24,8 +24,13 @@ object StorageScanner {
         if (pathPrefix == null) {
             sizeCache.clear()
         } else {
-            sizeCache.keys.removeIf { it.startsWith(pathPrefix) }
+            val normalized = File(pathPrefix).absolutePath
+            sizeCache.keys.removeIf { it == normalized || it.startsWith("$normalized/") }
         }
+    }
+
+    fun removeEntry(path: String) {
+        invalidateCache(path)
     }
 
     fun listDirectoryFast(
@@ -111,6 +116,10 @@ object StorageScanner {
     }
 
     private fun getCachedSizeIfFresh(folder: File): Long? {
+        if (!folder.exists()) {
+            sizeCache.remove(folder.absolutePath)
+            return null
+        }
         val key = folder.absolutePath
         val now = System.currentTimeMillis()
         val cached = sizeCache[key] ?: return null
