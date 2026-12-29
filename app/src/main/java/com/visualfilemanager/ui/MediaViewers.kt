@@ -20,6 +20,8 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -29,6 +31,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
@@ -158,8 +161,8 @@ fun ImageViewerDialog(
     var rotateDeg by remember { mutableFloatStateOf(0f) }
     var flipH by remember { mutableStateOf(false) }
     var flipV by remember { mutableStateOf(false) }
-    var brightness by remember { mutableFloatStateOf(0f) } // -0.5..0.5
-    var contrast by remember { mutableFloatStateOf(1f) }    // 0.5..1.8
+    var brightness by remember { mutableFloatStateOf(0f) }
+    var contrast by remember { mutableFloatStateOf(1f) }
 
     fun saveEdited(overwrite: Boolean) {
         val src = bitmap ?: return
@@ -343,6 +346,10 @@ fun VideoPlayerDialog(
     val context = LocalContext.current
     val activity = context as? Activity
 
+    var savedPositionMs by rememberSaveable(file.absolutePath) { mutableLongStateOf(0L) }
+    var playbackSpeed by rememberSaveable(file.absolutePath) { mutableFloatStateOf(1f) }
+    var landscapeLocked by rememberSaveable(file.absolutePath) { mutableStateOf(false) }
+
     val trackSelector = remember { DefaultTrackSelector(context) }
     val exoPlayer = remember(file.absolutePath) {
         ExoPlayer.Builder(context)
@@ -350,18 +357,19 @@ fun VideoPlayerDialog(
             .build()
             .apply {
                 setMediaItem(MediaItem.fromUri(Uri.fromFile(file)))
+                if (savedPositionMs > 0L) seekTo(savedPositionMs)
+                setPlaybackSpeed(playbackSpeed)
                 prepare()
                 playWhenReady = true
             }
     }
 
     var tracks by remember { mutableStateOf(exoPlayer.currentTracks) }
-    var playbackSpeed by remember { mutableFloatStateOf(1f) }
-    var landscapeLocked by remember { mutableStateOf(false) }
     var showAudioDialog by remember { mutableStateOf(false) }
     var showSubtitleDialog by remember { mutableStateOf(false) }
     var showSpeedDialog by remember { mutableStateOf(false) }
     var gestureLabel by remember { mutableStateOf<String?>(null) }
+    var seekDeltaMs by remember { mutableLongStateOf(0L) }
 
     val audioManager = remember { context.getSystemService(Context.AUDIO_SERVICE) as AudioManager }
     val maxVolume = remember {
@@ -387,7 +395,7 @@ fun VideoPlayerDialog(
         }
         exoPlayer.addListener(listener)
         onDispose {
-            activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+            savedPositionMs = exoPlayer.currentPosition.coerceAtLeast(0L)
             exoPlayer.removeListener(listener)
             exoPlayer.release()
         }
@@ -417,17 +425,31 @@ fun VideoPlayerDialog(
                         player = exoPlayer
                         useController = true
                         setShowSubtitleButton(true)
+                        setShowSettingsButton(true)
                     }
                 },
-                update = { it.player = exoPlayer },
+                update = { view ->
+                    view.player = exoPlayer
+                    view.setShowSettingsButton(true)
+                },
                 modifier = Modifier.fillMaxSize()
             )
 
             Row(modifier = Modifier.fillMaxSize()) {
+                // Left zone: brightness drag + double-tap rewind
                 Box(
                     modifier = Modifier
-                        .weight(0.35f)
+                        .weight(0.32f)
                         .fillMaxHeight()
+                        .pointerInput(dragSpanPx) {
+                            detectTapGestures(
+                                onDoubleTap = {
+                                    val target = (exoPlayer.currentPosition - 10_000L).coerceAtLeast(0L)
+                                    exoPlayer.seekTo(target)
+                                    gestureLabel = "⏪ -10s"
+                                }
+                            )
+                        }
                         .pointerInput(dragSpanPx) {
                             detectDragGestures(
                                 onDragEnd = { gestureLabel = null },
@@ -446,11 +468,61 @@ fun VideoPlayerDialog(
                             )
                         }
                 )
-                Spacer(modifier = Modifier.weight(0.30f))
+
+                // Center zone: horizontal drag seek + double-tap toggle play/pause
                 Box(
                     modifier = Modifier
-                        .weight(0.35f)
+                        .weight(0.36f)
                         .fillMaxHeight()
+                        .pointerInput(Unit) {
+                            detectTapGestures(
+                                onDoubleTap = {
+                                    exoPlayer.playWhenReady = !exoPlayer.playWhenReady
+                                    gestureLabel = if (exoPlayer.playWhenReady) "▶ Play" else "⏸ Pause"
+                                }
+                            )
+                        }
+                        .pointerInput(Unit) {
+                            detectHorizontalDragGestures(
+                                onDragStart = { seekDeltaMs = 0L },
+                                onDragEnd = {
+                                    if (seekDeltaMs != 0L) {
+                                        val target = (exoPlayer.currentPosition + seekDeltaMs)
+                                            .coerceIn(0L, exoPlayer.duration.coerceAtLeast(0L))
+                                        exoPlayer.seekTo(target)
+                                    }
+                                    seekDeltaMs = 0L
+                                    gestureLabel = null
+                                },
+                                onDragCancel = {
+                                    seekDeltaMs = 0L
+                                    gestureLabel = null
+                                },
+                                onHorizontalDrag = { change, dragAmount ->
+                                    change.consume()
+                                    seekDeltaMs += (dragAmount * 45f).toLong()
+                                    val sec = seekDeltaMs / 1000L
+                                    gestureLabel = if (sec >= 0) "Seek +${sec}s" else "Seek ${sec}s"
+                                }
+                            )
+                        }
+                )
+
+                // Right zone: volume drag + double-tap forward
+                Box(
+                    modifier = Modifier
+                        .weight(0.32f)
+                        .fillMaxHeight()
+                        .pointerInput(dragSpanPx) {
+                            detectTapGestures(
+                                onDoubleTap = {
+                                    val maxPos = exoPlayer.duration.coerceAtLeast(0L)
+                                    val target = (exoPlayer.currentPosition + 10_000L).coerceAtMost(maxPos)
+                                    exoPlayer.seekTo(target)
+                                    gestureLabel = "⏩ +10s"
+                                }
+                            )
+                        }
                         .pointerInput(dragSpanPx) {
                             detectDragGestures(
                                 onDragEnd = { gestureLabel = null },
@@ -488,6 +560,7 @@ fun VideoPlayerDialog(
                 )
                 IconButton(onClick = {
                     landscapeLocked = !landscapeLocked
+                    savedPositionMs = exoPlayer.currentPosition.coerceAtLeast(0L)
                     activity?.requestedOrientation = if (landscapeLocked) {
                         ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
                     } else {
@@ -507,8 +580,8 @@ fun VideoPlayerDialog(
                 TextButton(onClick = { showSubtitleDialog = true }) {
                     Text("CC", color = Color.White)
                 }
-                TextButton(onClick = { showSpeedDialog = true }) {
-                    Text("${playbackSpeed}x", color = Color(0xFF66BB6A), fontWeight = FontWeight.Bold)
+                IconButton(onClick = { showSpeedDialog = true }) {
+                    Icon(Icons.Default.Settings, contentDescription = "Player Settings", tint = Color(0xFF66BB6A))
                 }
             }
 
