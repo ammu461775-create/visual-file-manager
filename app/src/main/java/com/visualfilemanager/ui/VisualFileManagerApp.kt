@@ -191,9 +191,17 @@ fun VisualFileManagerApp() {
 
     val prefs = remember { context.getSharedPreferences("vfm_prefs", Context.MODE_PRIVATE) }
     val initialDarkTheme = remember { prefs.getBoolean("dark_theme", false) }
+    val initialGreenBar = remember { prefs.getBoolean("green_storage_bar", false) }
     val initialHintsSeen = remember { prefs.getBoolean("hints_seen", false) }
 
-    var settings by remember { mutableStateOf(ManagerSettings(darkTheme = initialDarkTheme)) }
+    var settings by remember {
+        mutableStateOf(
+            ManagerSettings(
+                darkTheme = initialDarkTheme,
+                showGreenStorageBar = initialGreenBar
+            )
+        )
+    }
     var leftStartupPath by remember { mutableStateOf(settings.defaultStorageRoot) }
     var rightStartupPath by remember { mutableStateOf("${settings.defaultStorageRoot}/Download") }
 
@@ -239,8 +247,8 @@ fun VisualFileManagerApp() {
             ),
             HintStepInfo(
                 key = "refresh",
-                title = "Swipe-Down Refresh",
-                body = "Pull down on the Left or Right file list to refresh directory contents.\nCache invalidates automatically so new and renamed files appear fast."
+                title = "Quick Refresh (Swipe + Tap)",
+                body = "Pull down OR tap the refresh icon in any pane header to refresh directory contents.\nCache invalidates automatically so new and renamed files appear fast."
             ),
             HintStepInfo(
                 key = "settings",
@@ -316,6 +324,10 @@ fun VisualFileManagerApp() {
 
     fun persistDarkTheme(enabled: Boolean) {
         prefs.edit().putBoolean("dark_theme", enabled).apply()
+    }
+
+    fun persistGreenBar(enabled: Boolean) {
+        prefs.edit().putBoolean("green_storage_bar", enabled).apply()
     }
 
     fun completeHintsTour() {
@@ -2298,7 +2310,13 @@ fun VisualFileManagerApp() {
                         item {
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Text("Green Folder Storage Bar", modifier = Modifier.weight(1f))
-                                Switch(checked = settings.showGreenStorageBar, onCheckedChange = { settings = settings.copy(showGreenStorageBar = it) })
+                                Switch(
+                                    checked = settings.showGreenStorageBar,
+                                    onCheckedChange = { enabled ->
+                                        settings = settings.copy(showGreenStorageBar = enabled)
+                                        persistGreenBar(enabled)
+                                    }
+                                )
                             }
                         }
                         item {
@@ -2443,6 +2461,7 @@ fun VisualFileManagerApp() {
                             apkNamePattern = patternDraft.ifBlank { "{A}_{V}" }
                         )
                         persistDarkTheme(settings.darkTheme)
+                        persistGreenBar(settings.showGreenStorageBar)
                         showSettingsDialog = false
                     }) { Text("Save") }
                 },
@@ -3024,7 +3043,7 @@ private fun FilePane(
     val folderLabel = currentFile.name.ifEmpty { "/" }
 
     var pullDistancePx by remember { mutableFloatStateOf(0f) }
-    val refreshThresholdPx = with(LocalDensity.current) { 72.dp.toPx() }
+    val refreshThresholdPx = with(LocalDensity.current) { 28.dp.toPx() }
     val refreshReady = pullDistancePx >= refreshThresholdPx
 
     val paneHeaderBg = if (isActivePane) {
@@ -3109,6 +3128,16 @@ private fun FilePane(
                         )
                     }
                     IconButton(
+                        onClick = { onFocusPane(); onRefresh() },
+                        modifier = Modifier.size(28.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Refresh,
+                            contentDescription = "Quick refresh",
+                            modifier = Modifier.size(15.dp)
+                        )
+                    }
+                    IconButton(
                         onClick = { onFocusPane(); onCopyPath(currentPath) },
                         modifier = Modifier.size(28.dp)
                     ) {
@@ -3132,7 +3161,7 @@ private fun FilePane(
                     .pointerInput(currentPath, canPullToRefresh) {
                         detectVerticalDragGestures(
                             onDragEnd = {
-                                if (refreshReady && !isRefreshing) {
+                                if ((refreshReady || pullDistancePx > 8f) && !isRefreshing) {
                                     onFocusPane()
                                     onRefresh()
                                 }
