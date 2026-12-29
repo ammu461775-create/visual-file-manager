@@ -60,7 +60,13 @@ object StorageAnalyzer {
     ): StorageOverview {
         if (!forceRescan) {
             cachedOverview?.let { existing ->
-                onProgress(ScanProgress(percent = 100, currentPath = "Loaded from cache", scannedFiles = existing.categories.sumOf { it.files.size }))
+                onProgress(
+                    ScanProgress(
+                        percent = 100,
+                        currentPath = "Loaded from cache",
+                        scannedFiles = existing.categories.sumOf { it.files.size }
+                    )
+                )
                 return existing
             }
         }
@@ -275,11 +281,23 @@ object StorageAnalyzer {
     }
 
     fun moveToRecycleBin(file: File): File? {
+        if (!file.exists()) return null
         val trash = getTrashDir()
         val target = File(trash, "${System.currentTimeMillis()}_${file.name}")
         return try {
-            val moved = file.renameTo(target) || (FileOps.copyItem(file, trash) && file.deleteRecursively())
-            if (moved) target else null
+            val moved = if (file.renameTo(target)) {
+                true
+            } else {
+                val copied = if (file.isDirectory) file.copyRecursively(target, overwrite = true)
+                else file.copyTo(target, overwrite = true)
+                if (copied) file.deleteRecursively() else false
+            }
+            if (moved) {
+                StorageScanner.invalidateCache(file.parentFile?.absolutePath)
+                target
+            } else {
+                null
+            }
         } catch (_: Exception) {
             null
         }
