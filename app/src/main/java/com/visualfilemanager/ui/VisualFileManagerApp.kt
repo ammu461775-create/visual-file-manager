@@ -11,6 +11,7 @@ import android.provider.Settings
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -34,11 +35,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalContext
@@ -89,6 +93,13 @@ private data class ActivityLogItem(
 private data class BadgePalette(
     val container: Color,
     val content: Color
+)
+
+private data class HintStepInfo(
+    val key: String,
+    val title: String,
+    val body: String,
+    val autoOpenMenu: Boolean = false
 )
 
 private fun badgePaletteFor(file: File, badge: String, darkTheme: Boolean): BadgePalette {
@@ -178,7 +189,11 @@ fun VisualFileManagerApp() {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
-    var settings by remember { mutableStateOf(ManagerSettings()) }
+    val prefs = remember { context.getSharedPreferences("vfm_prefs", Context.MODE_PRIVATE) }
+    val initialDarkTheme = remember { prefs.getBoolean("dark_theme", false) }
+    val initialHintsSeen = remember { prefs.getBoolean("hints_seen", false) }
+
+    var settings by remember { mutableStateOf(ManagerSettings(darkTheme = initialDarkTheme)) }
     var leftStartupPath by remember { mutableStateOf(settings.defaultStorageRoot) }
     var rightStartupPath by remember { mutableStateOf("${settings.defaultStorageRoot}/Download") }
 
@@ -187,22 +202,51 @@ fun VisualFileManagerApp() {
     var activePane by remember { mutableIntStateOf(0) }
     var refreshTrigger by remember { mutableIntStateOf(0) }
     var searchQuery by remember { mutableStateOf("") }
-    var sortMode by remember { mutableStateOf(SortMode.NAME_ASC) }
-    var showSortMenu by remember { mutableStateOf(false) }
+    var leftSortMode by remember { mutableStateOf(SortMode.NAME_ASC) }
+    var rightSortMode by remember { mutableStateOf(SortMode.NAME_ASC) }
+    var showSortSheet by remember { mutableStateOf(false) }
+    var sortTargetPane by remember { mutableIntStateOf(0) }
 
     var themeOrigin by remember { mutableStateOf(Offset.Zero) }
     var waterDropKey by remember { mutableIntStateOf(0) }
     var waterDropColor by remember { mutableStateOf(Color.White) }
 
-    var showFeatureHints by remember { mutableStateOf(true) }
+    var showFeatureHints by remember { mutableStateOf(!initialHintsSeen) }
     var hintStep by remember { mutableIntStateOf(0) }
+    val hintBounds = remember { mutableStateMapOf<String, Rect>() }
     val featureHints = remember {
         listOf(
-            "Menu (☰)" to "Extract APK, Text Editor, Terminal, Activity Record aur Smali guide yahan milenge.",
-            "Theme Toggle" to "Light/Dark theme switch karein — water-drop effect ke saath.",
-            "Multi-Select (☑)" to "Multiple files/folders select karke Copy, Move, ZIP ya Delete karein.",
-            "Single / Dual Pane" to "Dual mode mein kisi bhi panel par tap ya scroll karte hi woh active/raised ho jata hai.",
-            "Settings & APK (i)" to "Export path aur name pattern set karein; box ke andar (i) icon se placeholders samjhein."
+            HintStepInfo(
+                key = "menu",
+                title = "Menu (☰)",
+                body = "Tap Menu to open Extract APK, Text Editor, Terminal, Activity Record, and Smali guide.\nThe menu sheet opens automatically here so you can explore every tool.",
+                autoOpenMenu = true
+            ),
+            HintStepInfo(
+                key = "theme",
+                title = "Theme Toggle",
+                body = "Switch between Light and Dark theme with a smooth ripple transition.\nYour theme choice is saved automatically across app restarts."
+            ),
+            HintStepInfo(
+                key = "multiselect",
+                title = "Multi-Select (☑)",
+                body = "Select multiple files or folders to Copy, Move, ZIP, or Delete in one batch.\nActions target the opposite pane when using Dual mode."
+            ),
+            HintStepInfo(
+                key = "split",
+                title = "Single / Dual & Split",
+                body = "Toggle Single or Dual panes and drag the split slider to resize both panels.\nScrolling or tapping an inactive pane focuses it right away."
+            ),
+            HintStepInfo(
+                key = "refresh",
+                title = "Swipe-Down Refresh",
+                body = "Pull down on the Left or Right file list to refresh directory contents.\nCache invalidates automatically so new and renamed files appear fast."
+            ),
+            HintStepInfo(
+                key = "settings",
+                title = "Settings & APK Patterns",
+                body = "Configure startup paths, storage permissions, APK export directory, and naming rules like {A}_{V}.\nTap the info icon inside Settings to inspect all supported placeholders."
+            )
         )
     }
 
@@ -270,6 +314,26 @@ fun VisualFileManagerApp() {
     var isScanningLeft by remember { mutableStateOf(false) }
     var isScanningRight by remember { mutableStateOf(false) }
 
+    fun persistDarkTheme(enabled: Boolean) {
+        prefs.edit().putBoolean("dark_theme", enabled).apply()
+    }
+
+    fun completeHintsTour() {
+        showFeatureHints = false
+        hintStep = 0
+        showMenuSheet = false
+        prefs.edit().putBoolean("hints_seen", true).apply()
+    }
+
+    LaunchedEffect(showFeatureHints, hintStep, currentTab, isEditorOpen, showSettingsDialog) {
+        val activeHint = currentTab == 0 && showFeatureHints && !isEditorOpen && !showSettingsDialog
+        if (!activeHint) {
+            return@LaunchedEffect
+        }
+        val step = featureHints[hintStep.coerceIn(0, featureHints.lastIndex)]
+        showMenuSheet = step.autoOpenMenu
+    }
+
     fun recordActivity(tag: String, detail: String) {
         val stamp = SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(Date())
         activityLogs = (listOf(ActivityLogItem(stamp, tag, detail)) + activityLogs).take(120)
@@ -289,6 +353,13 @@ fun VisualFileManagerApp() {
         statusMessage = msg
         recordActivity(tag, msg)
         Toast.makeText(context, msg, duration).show()
+    }
+
+    fun triggerPaneRefresh(paneLabel: String) {
+        StorageScanner.invalidateCache()
+        refreshTrigger++
+        statusMessage = "Refreshed $paneLabel"
+        recordActivity("Refresh", paneLabel)
     }
 
     fun openFileInEditor(file: File?) {
@@ -357,10 +428,10 @@ fun VisualFileManagerApp() {
     }
 
     // Left pane scanner (recursive search when searchQuery is non-blank)
-    LaunchedEffect(leftPath, settings.showHiddenFiles, refreshTrigger, searchQuery, sortMode) {
+    LaunchedEffect(leftPath, settings.showHiddenFiles, refreshTrigger, searchQuery, leftSortMode) {
         isScanningLeft = true
         val query = searchQuery.trim()
-        val currentSort = sortMode
+        val currentSort = leftSortMode
         val rootSearchDir = File(settings.defaultStorageRoot).takeIf { it.exists() } ?: File(leftPath)
 
         val fastEntries = withContext(Dispatchers.IO) {
@@ -390,11 +461,11 @@ fun VisualFileManagerApp() {
     }
 
     // Right pane scanner (recursive search when searchQuery is non-blank)
-    LaunchedEffect(rightPath, settings.showHiddenFiles, refreshTrigger, searchQuery, sortMode, settings.paneMode) {
+    LaunchedEffect(rightPath, settings.showHiddenFiles, refreshTrigger, searchQuery, rightSortMode, settings.paneMode) {
         if (settings.paneMode != PaneMode.DUAL && activePane != 1) return@LaunchedEffect
         isScanningRight = true
         val query = searchQuery.trim()
-        val currentSort = sortMode
+        val currentSort = rightSortMode
         val rootSearchDir = File(settings.defaultStorageRoot).takeIf { it.exists() } ?: File(rightPath)
 
         val fastEntries = withContext(Dispatchers.IO) {
@@ -437,10 +508,7 @@ fun VisualFileManagerApp() {
 
     BackHandler(enabled = true) {
         when {
-            showFeatureHints -> {
-                showFeatureHints = false
-                hintStep = 0
-            }
+            showFeatureHints -> completeHintsTour()
             imageViewerFile != null -> imageViewerFile = null
             videoPlayerFile != null -> videoPlayerFile = null
             archiveExtractTarget != null -> archiveExtractTarget = null
@@ -466,7 +534,7 @@ fun VisualFileManagerApp() {
             showApkPatternInfoDialog -> showApkPatternInfoDialog = false
             showSettingsDialog -> showSettingsDialog = false
             showMenuSheet -> showMenuSheet = false
-            showSortMenu -> showSortMenu = false
+            showSortSheet -> showSortSheet = false
             multiSelectMode || selectedPaths.isNotEmpty() -> clearSelection()
             currentTab == 1 -> currentTab = 0
             else -> {
@@ -529,7 +597,10 @@ fun VisualFileManagerApp() {
     }
 
     MaterialTheme(colorScheme = colorScheme) {
-        Box(modifier = Modifier.fillMaxSize()) {
+        BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+            val rootWidthPx = with(LocalDensity.current) { maxWidth.toPx() }
+            val rootHeightPx = with(LocalDensity.current) { maxHeight.toPx() }
+
             Scaffold(
                 topBar = {
                     TopAppBar(
@@ -566,13 +637,17 @@ fun VisualFileManagerApp() {
                             }
                         },
                         navigationIcon = {
-                            IconButton(onClick = { showMenuSheet = true }) {
+                            IconButton(
+                                onClick = { showMenuSheet = true },
+                                modifier = Modifier.onGloballyPositioned { hintBounds["menu"] = it.boundsInRoot() }
+                            ) {
                                 Icon(Icons.Default.Menu, contentDescription = "Menu")
                             }
                         },
                         actions = {
                             IconButton(
                                 modifier = Modifier.onGloballyPositioned { coords ->
+                                    hintBounds["theme"] = coords.boundsInRoot()
                                     val pos = coords.positionInRoot()
                                     themeOrigin = Offset(
                                         x = pos.x + coords.size.width / 2f,
@@ -584,6 +659,7 @@ fun VisualFileManagerApp() {
                                     waterDropColor = if (nextDark) Color(0xFF121212) else Color(0xFFFFFDE7)
                                     waterDropKey++
                                     settings = settings.copy(darkTheme = nextDark)
+                                    persistDarkTheme(nextDark)
                                     statusMessage = if (nextDark) "Dark theme enabled" else "Light theme enabled"
                                     recordActivity("Theme", if (nextDark) "Switched to Dark" else "Switched to Light")
                                 }
@@ -596,6 +672,7 @@ fun VisualFileManagerApp() {
 
                             if (currentTab == 0) {
                                 IconButton(
+                                    modifier = Modifier.onGloballyPositioned { hintBounds["multiselect"] = it.boundsInRoot() },
                                     onClick = {
                                         if (multiSelectMode) clearSelection() else multiSelectMode = true
                                     }
@@ -620,7 +697,10 @@ fun VisualFileManagerApp() {
                                     )
                                 }
                             }
-                            IconButton(onClick = { showSettingsDialog = true }) {
+                            IconButton(
+                                modifier = Modifier.onGloballyPositioned { hintBounds["settings"] = it.boundsInRoot() },
+                                onClick = { showSettingsDialog = true }
+                            ) {
                                 Icon(Icons.Default.Settings, contentDescription = "Settings")
                             }
                         }
@@ -753,7 +833,10 @@ fun VisualFileManagerApp() {
                                 }
                                 if (currentTab == 0 && settings.paneMode == PaneMode.DUAL) {
                                     val splitPct = (settings.dualSplitRatio * 100f).roundToInt()
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        modifier = Modifier.onGloballyPositioned { hintBounds["split"] = it.boundsInRoot() }
+                                    ) {
                                         Text("Split $splitPct%", style = MaterialTheme.typography.labelSmall)
                                         Slider(
                                             value = settings.dualSplitRatio,
@@ -806,28 +889,34 @@ fun VisualFileManagerApp() {
                                 onClick = { settings = settings.copy(paneMode = PaneMode.DUAL) },
                                 label = { Text("Dual") }
                             )
-                            Box {
-                                AssistChip(onClick = { showSortMenu = true }, label = { Text("Sort") })
-                                DropdownMenu(
-                                    expanded = showSortMenu,
-                                    onDismissRequest = { showSortMenu = false },
-                                    containerColor = dialogContainer
-                                ) {
-                                    SortMode.entries.forEach { mode ->
-                                        DropdownMenuItem(
-                                            text = { Text(mode.label, color = colorScheme.onSurface) },
-                                            onClick = { sortMode = mode; showSortMenu = false }
-                                        )
-                                    }
-                                }
-                            }
-                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                                AssistChip(onClick = { showStoragePermDialog = true }, label = { Text("Perm") })
+                            IconButton(
+                                onClick = {
+                                    sortTargetPane = activePane
+                                    showSortSheet = true
+                                },
+                                modifier = Modifier
+                                    .size(36.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(colorScheme.surfaceContainerHigh)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.FilterList,
+                                    contentDescription = "Sort / Filter panels",
+                                    modifier = Modifier.size(20.dp)
+                                )
                             }
                             OutlinedTextField(
                                 value = searchQuery,
                                 onValueChange = { searchQuery = it },
-                                placeholder = { Text("Search") },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = Icons.Default.Search,
+                                        contentDescription = "Search",
+                                        modifier = Modifier.size(18.dp),
+                                        tint = colorScheme.onSurfaceVariant
+                                    )
+                                },
+                                placeholder = { Text("Search", maxLines = 1, overflow = TextOverflow.Ellipsis) },
                                 trailingIcon = {
                                     if (searchQuery.isNotEmpty()) {
                                         IconButton(onClick = { searchQuery = "" }, modifier = Modifier.size(28.dp)) {
@@ -849,6 +938,8 @@ fun VisualFileManagerApp() {
                                 currentPath = singlePath,
                                 rootPath = settings.defaultStorageRoot,
                                 items = if (activePane == 0) leftItems else rightItems,
+                                isRefreshing = if (activePane == 0) isScanningLeft else isScanningRight,
+                                onRefresh = { triggerPaneRefresh(singleTitle) },
                                 showGreenBar = settings.showGreenStorageBar,
                                 darkTheme = settings.darkTheme,
                                 isActivePane = true,
@@ -866,7 +957,9 @@ fun VisualFileManagerApp() {
                                 onCopyPath = { p -> copyPathToClipboard(p, singleTitle) },
                                 onOpenFile = { entry -> handleOpenFile(entry) },
                                 onAction = { entry -> selectedEntry = entry },
-                                modifier = Modifier.fillMaxSize()
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .onGloballyPositioned { hintBounds["refresh"] = it.boundsInRoot() }
                             )
                         } else {
                             Row(
@@ -880,6 +973,8 @@ fun VisualFileManagerApp() {
                                     currentPath = leftPath,
                                     rootPath = settings.defaultStorageRoot,
                                     items = leftItems,
+                                    isRefreshing = isScanningLeft,
+                                    onRefresh = { triggerPaneRefresh("Left") },
                                     showGreenBar = settings.showGreenStorageBar,
                                     darkTheme = settings.darkTheme,
                                     isActivePane = activePane == 0,
@@ -894,13 +989,18 @@ fun VisualFileManagerApp() {
                                     onCopyPath = { p -> copyPathToClipboard(p, "Left") },
                                     onOpenFile = { entry -> activePane = 0; handleOpenFile(entry) },
                                     onAction = { entry -> activePane = 0; selectedEntry = entry },
-                                    modifier = Modifier.weight(settings.dualSplitRatio).fillMaxHeight()
+                                    modifier = Modifier
+                                        .weight(settings.dualSplitRatio)
+                                        .fillMaxHeight()
+                                        .onGloballyPositioned { hintBounds["refresh"] = it.boundsInRoot() }
                                 )
                                 FilePane(
                                     title = "Right",
                                     currentPath = rightPath,
                                     rootPath = settings.defaultStorageRoot,
                                     items = rightItems,
+                                    isRefreshing = isScanningRight,
+                                    onRefresh = { triggerPaneRefresh("Right") },
                                     showGreenBar = settings.showGreenStorageBar,
                                     darkTheme = settings.darkTheme,
                                     isActivePane = activePane == 1,
@@ -931,75 +1031,69 @@ fun VisualFileManagerApp() {
             )
 
             if (currentTab == 0 && showFeatureHints && !isEditorOpen && !showSettingsDialog) {
-                val (hintTitle, hintBody) = featureHints[hintStep.coerceIn(0, featureHints.lastIndex)]
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(Color.Black.copy(alpha = 0.45f))
-                        .clickable(enabled = false, onClick = {}),
-                    contentAlignment = Alignment.Center
+                val hint = featureHints[hintStep.coerceIn(0, featureHints.lastIndex)]
+                val targetRect = hintBounds[hint.key]
+                AnchoredFeatureHintOverlay(
+                    stepIndex = hintStep,
+                    totalSteps = featureHints.size,
+                    title = hint.title,
+                    body = hint.body,
+                    targetRect = targetRect,
+                    rootWidthPx = rootWidthPx,
+                    rootHeightPx = rootHeightPx,
+                    cardColor = dialogContainer,
+                    accentColor = colorScheme.primary,
+                    onSkip = { completeHintsTour() },
+                    onNext = {
+                        if (hintStep < featureHints.lastIndex) hintStep++
+                        else completeHintsTour()
+                    }
+                )
+            }
+        }
+
+        if (showSortSheet) {
+            ModalBottomSheet(
+                containerColor = dialogContainer,
+                onDismissRequest = { showSortSheet = false }
+            ) {
+                Column(
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Surface(
-                        shape = RoundedCornerShape(16.dp),
-                        color = dialogContainer,
-                        tonalElevation = 8.dp,
-                        shadowElevation = 12.dp,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 24.dp)
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(18.dp),
-                            verticalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Outlined.Info,
-                                    contentDescription = null,
-                                    tint = colorScheme.primary
-                                )
-                                Text(
-                                    text = hintTitle,
-                                    style = MaterialTheme.typography.titleMedium,
-                                    fontWeight = FontWeight.Bold
-                                )
-                                Spacer(Modifier.weight(1f))
-                                Text(
-                                    text = "${hintStep + 1}/${featureHints.size}",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = colorScheme.onSurfaceVariant
-                                )
-                            }
-                            Text(
-                                text = hintBody,
-                                style = MaterialTheme.typography.bodyMedium
+                    Text("Sort / Filter by Panel", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilterChip(
+                            selected = sortTargetPane == 0,
+                            onClick = { sortTargetPane = 0; activePane = 0 },
+                            label = { Text("Left (${leftSortMode.label})") }
+                        )
+                        if (settings.paneMode == PaneMode.DUAL) {
+                            FilterChip(
+                                selected = sortTargetPane == 1,
+                                onClick = { sortTargetPane = 1; activePane = 1 },
+                                label = { Text("Right (${rightSortMode.label})") }
                             )
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.End,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                TextButton(
-                                    onClick = {
-                                        showFeatureHints = false
-                                        hintStep = 0
-                                    }
-                                ) { Text("Skip") }
-                                Spacer(Modifier.width(6.dp))
-                                Button(
-                                    onClick = {
-                                        if (hintStep < featureHints.lastIndex) hintStep++
-                                        else {
-                                            showFeatureHints = false
-                                            hintStep = 0
-                                        }
-                                    }
-                                ) {
-                                    Text(if (hintStep < featureHints.lastIndex) "Next" else "Got it")
+                        }
+                    }
+                    HorizontalDivider()
+                    val activeSort = if (sortTargetPane == 0) leftSortMode else rightSortMode
+                    SortMode.entries.forEach { mode ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
+                                .clickable {
+                                    if (sortTargetPane == 0) leftSortMode = mode else rightSortMode = mode
+                                    showSortSheet = false
                                 }
+                                .padding(horizontal = 8.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(mode.label, style = MaterialTheme.typography.bodyMedium)
+                            if (mode == activeSort) {
+                                Icon(Icons.Default.Check, contentDescription = null, tint = colorScheme.primary)
                             }
                         }
                     }
@@ -1273,29 +1367,40 @@ fun VisualFileManagerApp() {
         if (showMenuSheet) {
             ModalBottomSheet(
                 containerColor = dialogContainer,
-                onDismissRequest = { showMenuSheet = false }
+                onDismissRequest = {
+                    if (showFeatureHints && hintStep == 0) {
+                        hintStep = 1
+                    } else {
+                        showMenuSheet = false
+                    }
+                }
             ) {
                 Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text("File Tools", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                     MenuActionRow("Extract APK (User / System)") {
+                        showFeatureHints = false
                         showMenuSheet = false
                         showExtractApkDialog = true
                         recordActivity("Tools", "Opened Extract APK")
                     }
                     MenuActionRow("Text Editor (New / Untitled)") {
+                        showFeatureHints = false
                         showMenuSheet = false
                         openFileInEditor(null)
                     }
                     MenuActionRow("Terminal Simulator") {
+                        showFeatureHints = false
                         showMenuSheet = false
                         if (settings.showTerminalTip) showTerminalTipDialog = true else showTerminalDialog = true
                         recordActivity("Tools", "Opened Terminal Simulator")
                     }
                     MenuActionRow("Activity Record") {
+                        showFeatureHints = false
                         showMenuSheet = false
                         showActivityRecordDialog = true
                     }
                     MenuActionRow("Smali Instructions") {
+                        showFeatureHints = false
                         showMenuSheet = false
                         showSmaliDialog = true
                         recordActivity("Tools", "Opened Smali Instructions")
@@ -1331,7 +1436,7 @@ fun VisualFileManagerApp() {
             )
         }
 
-        // Editor & remaining dialogs
+        // Editor & remaining dialogs (unchanged)
         if (isEditorOpen) {
             val fileName = editorFile?.name ?: "untitled"
             val isDirty = editorValue.text != editorOriginalText
@@ -2120,7 +2225,7 @@ fun VisualFileManagerApp() {
                 text = {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text(
-                            "Extract APK ke waqt exported .apk file ka naam isi pattern se banta hai.",
+                            "Exported .apk file names use this pattern during APK extraction.",
                             style = MaterialTheme.typography.bodySmall
                         )
                         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -2165,10 +2270,29 @@ fun VisualFileManagerApp() {
                 title = { Text("Preferences / Settings") },
                 text = {
                     LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                            item {
+                                OutlinedButton(
+                                    onClick = {
+                                        showSettingsDialog = false
+                                        showStoragePermDialog = true
+                                    },
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Text("Storage Permission (All Files Access)")
+                                }
+                            }
+                        }
                         item {
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Text("Dark Theme", modifier = Modifier.weight(1f))
-                                Switch(checked = settings.darkTheme, onCheckedChange = { settings = settings.copy(darkTheme = it) })
+                                Switch(
+                                    checked = settings.darkTheme,
+                                    onCheckedChange = { enabled ->
+                                        settings = settings.copy(darkTheme = enabled)
+                                        persistDarkTheme(enabled)
+                                    }
+                                )
                             }
                         }
                         item {
@@ -2193,6 +2317,20 @@ fun VisualFileManagerApp() {
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Text("Auto-Sign APK Option", modifier = Modifier.weight(1f))
                                 Switch(checked = settings.autoSignApk, onCheckedChange = { settings = settings.copy(autoSignApk = it) })
+                            }
+                        }
+                        item {
+                            OutlinedButton(
+                                onClick = {
+                                    prefs.edit().putBoolean("hints_seen", false).apply()
+                                    hintStep = 0
+                                    showFeatureHints = true
+                                    currentTab = 0
+                                    showSettingsDialog = false
+                                },
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text("Replay Feature Hints")
                             }
                         }
                         item {
@@ -2304,11 +2442,123 @@ fun VisualFileManagerApp() {
                             apkExportPath = exportPathDraft.ifBlank { settings.apkExportPath },
                             apkNamePattern = patternDraft.ifBlank { "{A}_{V}" }
                         )
+                        persistDarkTheme(settings.darkTheme)
                         showSettingsDialog = false
                     }) { Text("Save") }
                 },
                 dismissButton = { TextButton(onClick = { showSettingsDialog = false }) { Text("Cancel") } }
             )
+        }
+    }
+}
+
+@Composable
+private fun AnchoredFeatureHintOverlay(
+    stepIndex: Int,
+    totalSteps: Int,
+    title: String,
+    body: String,
+    targetRect: Rect?,
+    rootWidthPx: Float,
+    rootHeightPx: Float,
+    cardColor: Color,
+    accentColor: Color,
+    onSkip: () -> Unit,
+    onNext: () -> Unit
+) {
+    val density = LocalDensity.current
+    val marginPx = with(density) { 16.dp.toPx() }
+    val arrowHeightPx = with(density) { 12.dp.toPx() }
+    val estimatedCardHeightPx = with(density) { 215.dp.toPx() }
+
+    val rect = targetRect ?: Rect(marginPx, marginPx * 3f, marginPx * 4f, marginPx * 6f)
+    val placeBelow = (rect.bottom + arrowHeightPx + estimatedCardHeightPx + marginPx) < rootHeightPx
+
+    val cardTopPx = if (placeBelow) {
+        (rect.bottom + arrowHeightPx).coerceIn(marginPx, (rootHeightPx - estimatedCardHeightPx - marginPx).coerceAtLeast(marginPx))
+    } else {
+        (rect.top - arrowHeightPx - estimatedCardHeightPx).coerceIn(marginPx, (rootHeightPx - estimatedCardHeightPx - marginPx).coerceAtLeast(marginPx))
+    }
+
+    val anchorCenterX = rect.center.x.coerceIn(marginPx * 2f, (rootWidthPx - marginPx * 2f).coerceAtLeast(marginPx * 2f))
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color.Black.copy(alpha = 0.52f))
+            .clickable(enabled = false, onClick = {})
+    ) {
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val arrowHalf = 10.dp.toPx()
+            val path = Path()
+            if (placeBelow) {
+                val tipY = cardTopPx - arrowHeightPx + 1f
+                path.moveTo(anchorCenterX, tipY)
+                path.lineTo(anchorCenterX - arrowHalf, cardTopPx + 1f)
+                path.lineTo(anchorCenterX + arrowHalf, cardTopPx + 1f)
+            } else {
+                val cardBottomPx = cardTopPx + estimatedCardHeightPx
+                val tipY = cardBottomPx + arrowHeightPx - 1f
+                path.moveTo(anchorCenterX, tipY)
+                path.lineTo(anchorCenterX - arrowHalf, cardBottomPx - 1f)
+                path.lineTo(anchorCenterX + arrowHalf, cardBottomPx - 1f)
+            }
+            path.close()
+            drawPath(path = path, color = cardColor)
+        }
+
+        Surface(
+            shape = RoundedCornerShape(16.dp),
+            color = cardColor,
+            tonalElevation = 8.dp,
+            shadowElevation = 12.dp,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp)
+                .offset(y = with(density) { cardTopPx.toDp() })
+        ) {
+            Column(
+                modifier = Modifier.padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Info,
+                        contentDescription = null,
+                        tint = accentColor
+                    )
+                    Text(
+                        text = title,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Spacer(Modifier.weight(1f))
+                    Text(
+                        text = "${stepIndex + 1}/$totalSteps",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Text(
+                    text = body,
+                    style = MaterialTheme.typography.bodyMedium,
+                    lineHeight = 20.sp
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.End,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    TextButton(onClick = onSkip) { Text("Skip") }
+                    Spacer(Modifier.width(6.dp))
+                    Button(onClick = onNext) {
+                        Text(if (stepIndex < totalSteps - 1) "Next" else "Got it")
+                    }
+                }
+            }
         }
     }
 }
@@ -2749,6 +2999,8 @@ private fun FilePane(
     currentPath: String,
     rootPath: String,
     items: List<FileEntry>,
+    isRefreshing: Boolean,
+    onRefresh: () -> Unit,
     showGreenBar: Boolean,
     darkTheme: Boolean,
     isActivePane: Boolean,
@@ -2770,6 +3022,10 @@ private fun FilePane(
     val rootNorm = File(rootPath).absolutePath.trimEnd('/').ifEmpty { "/" }
     val canGoUp = currentNorm != rootNorm && currentNorm != "/" && currentFile.parentFile != null
     val folderLabel = currentFile.name.ifEmpty { "/" }
+
+    var pullDistancePx by remember { mutableFloatStateOf(0f) }
+    val refreshThresholdPx = with(LocalDensity.current) { 72.dp.toPx() }
+    val refreshReady = pullDistancePx >= refreshThresholdPx
 
     val paneHeaderBg = if (isActivePane) {
         MaterialTheme.colorScheme.primary.copy(alpha = if (darkTheme) 0.14f else 0.09f)
@@ -2867,158 +3123,207 @@ private fun FilePane(
 
             Spacer(Modifier.height(6.dp))
 
-            if (items.isEmpty()) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .clickable { onFocusPane() }
-                        .padding(16.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Icon(
-                            imageVector = if (searchQuery.isNotBlank()) Icons.Default.SearchOff else Icons.Default.FolderOpen,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(32.dp)
-                        )
-                        Text(
-                            text = if (searchQuery.isNotBlank()) "No matches for \"$searchQuery\"" else "Folder is empty",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        if (searchQuery.isNotBlank()) {
-                            TextButton(onClick = onClearSearch) { Text("Clear search") }
-                        }
-                    }
-                }
-            } else {
-                val listState = rememberLazyListState()
-                LaunchedEffect(listState.isScrollInProgress, isActivePane) {
-                    if (listState.isScrollInProgress && !isActivePane) {
-                        onFocusPane()
-                    }
-                }
+            val listState = rememberLazyListState()
+            val canPullToRefresh = listState.firstVisibleItemIndex == 0 && listState.firstVisibleItemScrollOffset == 0
 
-                LazyColumn(
-                    state = listState,
-                    verticalArrangement = Arrangement.spacedBy(5.dp)
-                ) {
-                    items(items, key = { it.file.absolutePath }) { entry ->
-                        val fillFraction = (entry.percentOfParent / 100f).coerceIn(0f, 1f)
-                        val isSelected = entry.file.absolutePath in selectedPaths
-                        val meta = remember(entry.file.absolutePath) { FileOps.fileTypeInfo(entry.file) }
-                        val badgePalette = remember(entry.file.absolutePath, meta.badge, darkTheme) {
-                            badgePaletteFor(entry.file, meta.badge, darkTheme)
-                        }
-                        val cardBorder = if (isSelected) {
-                            BorderStroke(1.dp, MaterialTheme.colorScheme.primary)
-                        } else {
-                            BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
-                        }
-
-                        Surface(
-                            shape = RoundedCornerShape(10.dp),
-                            border = cardBorder,
-                            color = if (isSelected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f)
-                            else MaterialTheme.colorScheme.surfaceContainerLow,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(10.dp))
-                                .clickable {
-                                    if (requireFirstTapFocus && !isActivePane) {
-                                        onFocusPane()
-                                        return@clickable
-                                    }
-                                    if (multiSelectMode) onToggleSelect(entry.file.absolutePath)
-                                    else if (entry.isDirectory) onNavigate(entry.file.absolutePath)
-                                    else onOpenFile(entry)
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .pointerInput(currentPath, canPullToRefresh) {
+                        detectVerticalDragGestures(
+                            onDragEnd = {
+                                if (refreshReady && !isRefreshing) {
+                                    onFocusPane()
+                                    onRefresh()
                                 }
+                                pullDistancePx = 0f
+                            },
+                            onDragCancel = { pullDistancePx = 0f },
+                            onVerticalDrag = { change, dragAmount ->
+                                if (canPullToRefresh && (dragAmount > 0f || pullDistancePx > 0f)) {
+                                    change.consume()
+                                    pullDistancePx = (pullDistancePx + dragAmount * 0.65f).coerceIn(0f, refreshThresholdPx * 1.6f)
+                                }
+                            }
+                        )
+                    }
+            ) {
+                if (pullDistancePx > 8f || isRefreshing) {
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerHighest,
+                        shadowElevation = 4.dp,
+                        modifier = Modifier
+                            .align(Alignment.TopCenter)
+                            .padding(top = 6.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
-                            Box(modifier = Modifier.fillMaxWidth()) {
-                                if (entry.isDirectory && showGreenBar && fillFraction > 0f && !isSelected) {
-                                    Box(
-                                        modifier = Modifier
-                                            .matchParentSize()
-                                            .fillMaxWidth(fillFraction)
-                                            .background(
-                                                Brush.horizontalGradient(
-                                                    colors = listOf(
-                                                        Color(0xFF2E7D32).copy(alpha = if (darkTheme) 0.28f else 0.18f),
-                                                        Color(0xFF66BB6A).copy(alpha = 0.04f)
+                            CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
+                            Text(
+                                text = if (isRefreshing) "Refreshing..." else if (refreshReady) "Release to refresh" else "Pull to refresh",
+                                style = MaterialTheme.typography.labelSmall
+                            )
+                        }
+                    }
+                }
+
+                if (items.isEmpty()) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .clickable { onFocusPane() }
+                            .padding(16.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Icon(
+                                imageVector = if (searchQuery.isNotBlank()) Icons.Default.SearchOff else Icons.Default.FolderOpen,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(32.dp)
+                            )
+                            Text(
+                                text = if (searchQuery.isNotBlank()) "No matches for \"$searchQuery\"" else "Folder is empty",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            if (searchQuery.isNotBlank()) {
+                                TextButton(onClick = onClearSearch) { Text("Clear search") }
+                            }
+                        }
+                    }
+                } else {
+                    LaunchedEffect(listState.isScrollInProgress, isActivePane) {
+                        if (listState.isScrollInProgress && !isActivePane) {
+                            onFocusPane()
+                        }
+                    }
+
+                    LazyColumn(
+                        state = listState,
+                        contentPadding = PaddingValues(top = if (isRefreshing || pullDistancePx > 16f) 34.dp else 0.dp),
+                        verticalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        items(items, key = { it.file.absolutePath }) { entry ->
+                            val fillFraction = (entry.percentOfParent / 100f).coerceIn(0f, 1f)
+                            val isSelected = entry.file.absolutePath in selectedPaths
+                            val meta = remember(entry.file.absolutePath) { FileOps.fileTypeInfo(entry.file) }
+                            val badgePalette = remember(entry.file.absolutePath, meta.badge, darkTheme) {
+                                badgePaletteFor(entry.file, meta.badge, darkTheme)
+                            }
+                            val cardBorder = if (isSelected) {
+                                BorderStroke(1.dp, MaterialTheme.colorScheme.primary)
+                            } else {
+                                BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
+                            }
+
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                border = cardBorder,
+                                color = if (isSelected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f)
+                                else MaterialTheme.colorScheme.surfaceContainerLow,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .clickable {
+                                        if (requireFirstTapFocus && !isActivePane) {
+                                            onFocusPane()
+                                            return@clickable
+                                        }
+                                        if (multiSelectMode) onToggleSelect(entry.file.absolutePath)
+                                        else if (entry.isDirectory) onNavigate(entry.file.absolutePath)
+                                        else onOpenFile(entry)
+                                    }
+                            ) {
+                                Box(modifier = Modifier.fillMaxWidth()) {
+                                    if (entry.isDirectory && showGreenBar && fillFraction > 0f && !isSelected) {
+                                        Box(
+                                            modifier = Modifier
+                                                .matchParentSize()
+                                                .fillMaxWidth(fillFraction)
+                                                .background(
+                                                    Brush.horizontalGradient(
+                                                        colors = listOf(
+                                                            Color(0xFF2E7D32).copy(alpha = if (darkTheme) 0.28f else 0.18f),
+                                                            Color(0xFF66BB6A).copy(alpha = 0.04f)
+                                                        )
                                                     )
                                                 )
+                                        )
+                                    }
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth().padding(horizontal = 9.dp, vertical = 8.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        if (multiSelectMode) {
+                                            Checkbox(
+                                                checked = isSelected,
+                                                onCheckedChange = {
+                                                    if (requireFirstTapFocus && !isActivePane) {
+                                                        onFocusPane()
+                                                    } else {
+                                                        onToggleSelect(entry.file.absolutePath)
+                                                    }
+                                                },
+                                                modifier = Modifier.size(20.dp)
                                             )
-                                    )
-                                }
-                                Row(
-                                    modifier = Modifier.fillMaxWidth().padding(horizontal = 9.dp, vertical = 8.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    if (multiSelectMode) {
-                                        Checkbox(
-                                            checked = isSelected,
-                                            onCheckedChange = {
-                                                if (requireFirstTapFocus && !isActivePane) {
-                                                    onFocusPane()
-                                                } else {
-                                                    onToggleSelect(entry.file.absolutePath)
-                                                }
-                                            },
+                                            Spacer(Modifier.width(7.dp))
+                                        }
+                                        Icon(
+                                            imageVector = if (entry.isDirectory) Icons.Default.Folder else Icons.Default.InsertDriveFile,
+                                            contentDescription = null,
+                                            tint = if (entry.isDirectory) Color(0xFF43A047) else MaterialTheme.colorScheme.primary,
                                             modifier = Modifier.size(20.dp)
                                         )
-                                        Spacer(Modifier.width(7.dp))
-                                    }
-                                    Icon(
-                                        imageVector = if (entry.isDirectory) Icons.Default.Folder else Icons.Default.InsertDriveFile,
-                                        contentDescription = null,
-                                        tint = if (entry.isDirectory) Color(0xFF43A047) else MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier.size(20.dp)
-                                    )
-                                    Spacer(Modifier.width(8.dp))
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Row(
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                        ) {
-                                            if (!entry.isDirectory) {
-                                                Surface(
-                                                    color = badgePalette.container,
-                                                    shape = RoundedCornerShape(5.dp)
-                                                ) {
-                                                    Text(
-                                                        text = meta.badge,
-                                                        style = MaterialTheme.typography.labelSmall,
-                                                        fontWeight = FontWeight.Bold,
-                                                        color = badgePalette.content,
-                                                        modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
-                                                    )
+                                        Spacer(Modifier.width(8.dp))
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                            ) {
+                                                if (!entry.isDirectory) {
+                                                    Surface(
+                                                        color = badgePalette.container,
+                                                        shape = RoundedCornerShape(5.dp)
+                                                    ) {
+                                                        Text(
+                                                            text = meta.badge,
+                                                            style = MaterialTheme.typography.labelSmall,
+                                                            fontWeight = FontWeight.Bold,
+                                                            color = badgePalette.content,
+                                                            modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                                                        )
+                                                    }
                                                 }
+                                                Text(
+                                                    entry.name,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                    fontWeight = if (entry.isDirectory) FontWeight.Medium else FontWeight.Normal,
+                                                    style = MaterialTheme.typography.bodySmall
+                                                )
                                             }
+                                            Spacer(Modifier.height(2.dp))
                                             Text(
-                                                entry.name,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis,
-                                                fontWeight = if (entry.isDirectory) FontWeight.Medium else FontWeight.Normal,
-                                                style = MaterialTheme.typography.bodySmall
+                                                text = "${meta.label} • ${StorageScanner.formatSize(entry.sizeBytes)} • ${entry.percentOfParent.toInt()}%",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = if (entry.isDirectory) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
                                             )
                                         }
-                                        Spacer(Modifier.height(2.dp))
-                                        Text(
-                                            text = "${meta.label} • ${StorageScanner.formatSize(entry.sizeBytes)} • ${entry.percentOfParent.toInt()}%",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = if (entry.isDirectory) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
-                                    }
-                                    if (!multiSelectMode) {
-                                        IconButton(
-                                            onClick = { onFocusPane(); onAction(entry) },
-                                            modifier = Modifier.size(28.dp)
-                                        ) {
-                                            Icon(Icons.Default.MoreVert, contentDescription = "Options", modifier = Modifier.size(16.dp))
+                                        if (!multiSelectMode) {
+                                            IconButton(
+                                                onClick = { onFocusPane(); onAction(entry) },
+                                                modifier = Modifier.size(28.dp)
+                                            ) {
+                                                Icon(Icons.Default.MoreVert, contentDescription = "Options", modifier = Modifier.size(16.dp))
+                                            }
                                         }
                                     }
                                 }
