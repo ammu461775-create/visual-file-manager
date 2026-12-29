@@ -131,7 +131,9 @@ private fun searchRecursiveEntries(
         SortMode.NAME_ASC -> entries.sortedWith(compareBy<FileEntry> { !it.isDirectory }.thenBy { it.name.lowercase() })
         SortMode.NAME_DESC -> entries.sortedWith(compareBy<FileEntry> { !it.isDirectory }.thenByDescending { it.name.lowercase() })
         SortMode.SIZE_DESC -> entries.sortedByDescending { it.sizeBytes }
-        SortMode.DATE_DESC -> entries.sortedByDescending { it.lastModified }
+        SortMode.SIZE_ASC -> entries.sortedBy { it.sizeBytes }
+        SortMode.NUMBER_ASC -> entries.sortedWith(compareBy<FileEntry> { !it.isDirectory }.thenBy { it.name.lowercase() })
+        else -> entries.sortedByDescending { it.lastModified }
     }
 }
 
