@@ -425,12 +425,10 @@ fun VideoPlayerDialog(
                         player = exoPlayer
                         useController = true
                         setShowSubtitleButton(true)
-                        setShowSettingsButton(true)
                     }
                 },
                 update = { view ->
                     view.player = exoPlayer
-                    view.setShowSettingsButton(true)
                 },
                 modifier = Modifier.fillMaxSize()
             )
