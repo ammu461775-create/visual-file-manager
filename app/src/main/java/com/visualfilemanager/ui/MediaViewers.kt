@@ -3,7 +3,14 @@ package com.visualfilemanager.ui
 import android.app.Activity
 import android.content.Context
 import android.content.Intent
+import android.content.pm.ActivityInfo
+import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Canvas
+import android.graphics.ColorMatrix
+import android.graphics.ColorMatrixColorFilter
+import android.graphics.Matrix
+import android.graphics.Paint
 import android.media.AudioManager
 import android.net.Uri
 import android.webkit.MimeTypeMap
@@ -45,7 +52,11 @@ import androidx.media3.common.Tracks
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
 import androidx.media3.ui.PlayerView
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
+import java.io.FileOutputStream
 import kotlin.math.roundToInt
 
 private data class TrackChoice(
@@ -83,11 +94,43 @@ fun openFileWithExternalApp(context: Context, file: File) {
     }
 }
 
+private fun renderEditedBitmap(
+    source: Bitmap,
+    rotateDeg: Float,
+    flipH: Boolean,
+    flipV: Boolean,
+    brightness: Float,
+    contrast: Float
+): Bitmap {
+    val matrix = Matrix().apply {
+        postRotate(rotateDeg)
+        postScale(if (flipH) -1f else 1f, if (flipV) -1f else 1f)
+    }
+    val transformed = Bitmap.createBitmap(source, 0, 0, source.width, source.height, matrix, true)
+    val out = Bitmap.createBitmap(transformed.width, transformed.height, Bitmap.Config.ARGB_8888)
+    val canvas = Canvas(out)
+
+    val bOffset = brightness * 255f
+    val cm = ColorMatrix(
+        floatArrayOf(
+            contrast, 0f, 0f, 0f, bOffset,
+            0f, contrast, 0f, 0f, bOffset,
+            0f, 0f, contrast, 0f, bOffset,
+            0f, 0f, 0f, 1f, 0f
+        )
+    )
+    val paint = Paint().apply { colorFilter = ColorMatrixColorFilter(cm) }
+    canvas.drawBitmap(transformed, 0f, 0f, paint)
+    return out
+}
+
 @Composable
 fun ImageViewerDialog(
     file: File,
     onDismiss: () -> Unit
 ) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     BackHandler { onDismiss() }
 
     val bitmap = remember(file.absolutePath) {
@@ -111,6 +154,46 @@ fun ImageViewerDialog(
     var offsetX by remember { mutableFloatStateOf(0f) }
     var offsetY by remember { mutableFloatStateOf(0f) }
 
+    var editMode by remember { mutableStateOf(false) }
+    var rotateDeg by remember { mutableFloatStateOf(0f) }
+    var flipH by remember { mutableStateOf(false) }
+    var flipV by remember { mutableStateOf(false) }
+    var brightness by remember { mutableFloatStateOf(0f) } // -0.5..0.5
+    var contrast by remember { mutableFloatStateOf(1f) }    // 0.5..1.8
+
+    fun saveEdited(overwrite: Boolean) {
+        val src = bitmap ?: return
+        scope.launch {
+            val ok = withContext(Dispatchers.IO) {
+                try {
+                    val edited = renderEditedBitmap(src, rotateDeg, flipH, flipV, brightness, contrast)
+                    val target = if (overwrite) {
+                        file
+                    } else {
+                        File(file.parentFile, "${file.nameWithoutExtension}_edit.jpg")
+                    }
+                    val fmt = if (overwrite && file.extension.lowercase() == "png") {
+                        Bitmap.CompressFormat.PNG
+                    } else {
+                        Bitmap.CompressFormat.JPEG
+                    }
+                    FileOutputStream(target).use { fos ->
+                        edited.compress(fmt, 92, fos)
+                    }
+                    true
+                } catch (_: Exception) {
+                    false
+                }
+            }
+            Toast.makeText(
+                context,
+                if (ok) "Saved edited image" else "Save failed",
+                Toast.LENGTH_SHORT
+            ).show()
+            if (ok) editMode = false
+        }
+    }
+
     Dialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)
@@ -122,20 +205,49 @@ fun ImageViewerDialog(
                 .clipToBounds()
         ) {
             if (bitmap != null) {
+                val bOffset = brightness * 255f
+                val cm = ColorMatrix(
+                    floatArrayOf(
+                        contrast, 0f, 0f, 0f, bOffset,
+                        0f, contrast, 0f, 0f, bOffset,
+                        0f, 0f, contrast, 0f, bOffset,
+                        0f, 0f, 0f, 1f, 0f
+                    )
+                )
+                val paint = remember(brightness, contrast) {
+                    Paint().apply { colorFilter = ColorMatrixColorFilter(cm) }
+                }
+                val previewBmp = remember(bitmap, rotateDeg, flipH, flipV, brightness, contrast) {
+                    if (rotateDeg == 0f && !flipH && !flipV && brightness == 0f && contrast == 1f) {
+                        bitmap
+                    } else {
+                        val m = Matrix().apply {
+                            postRotate(rotateDeg)
+                            postScale(if (flipH) -1f else 1f, if (flipV) -1f else 1f)
+                        }
+                        val rot = Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, m, true)
+                        val out = Bitmap.createBitmap(rot.width, rot.height, Bitmap.Config.ARGB_8888)
+                        Canvas(out).drawBitmap(rot, 0f, 0f, paint)
+                        out
+                    }
+                }
+
                 Image(
-                    bitmap = bitmap.asImageBitmap(),
+                    bitmap = previewBmp.asImageBitmap(),
                     contentDescription = file.name,
                     modifier = Modifier
                         .fillMaxSize()
-                        .pointerInput(Unit) {
-                            detectTransformGestures { _, pan, zoom, _ ->
-                                scale = (scale * zoom).coerceIn(1f, 5f)
-                                if (scale > 1f) {
-                                    offsetX += pan.x
-                                    offsetY += pan.y
-                                } else {
-                                    offsetX = 0f
-                                    offsetY = 0f
+                        .pointerInput(editMode) {
+                            if (!editMode) {
+                                detectTransformGestures { _, pan, zoom, _ ->
+                                    scale = (scale * zoom).coerceIn(1f, 5f)
+                                    if (scale > 1f) {
+                                        offsetX += pan.x
+                                        offsetY += pan.y
+                                    } else {
+                                        offsetX = 0f
+                                        offsetY = 0f
+                                    }
                                 }
                             }
                         }
@@ -147,17 +259,13 @@ fun ImageViewerDialog(
                         }
                 )
             } else {
-                Text(
-                    "Unable to decode image",
-                    color = Color.White,
-                    modifier = Modifier.align(Alignment.Center)
-                )
+                Text("Unable to decode image", color = Color.White, modifier = Modifier.align(Alignment.Center))
             }
 
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(Color.Black.copy(alpha = 0.55f))
+                    .background(Color.Black.copy(alpha = 0.6f))
                     .padding(horizontal = 8.dp, vertical = 10.dp)
                     .align(Alignment.TopCenter),
                 verticalAlignment = Alignment.CenterVertically
@@ -172,8 +280,55 @@ fun ImageViewerDialog(
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f)
                 )
-                IconButton(onClick = { scale = 1f; offsetX = 0f; offsetY = 0f }) {
-                    Icon(Icons.Default.RestartAlt, contentDescription = "Reset zoom", tint = Color.White)
+                IconButton(onClick = { editMode = !editMode }) {
+                    Icon(
+                        Icons.Default.Edit,
+                        contentDescription = "Edit Image",
+                        tint = if (editMode) Color(0xFF66BB6A) else Color.White
+                    )
+                }
+                IconButton(onClick = {
+                    scale = 1f; offsetX = 0f; offsetY = 0f
+                    rotateDeg = 0f; flipH = false; flipV = false; brightness = 0f; contrast = 1f
+                }) {
+                    Icon(Icons.Default.RestartAlt, contentDescription = "Reset", tint = Color.White)
+                }
+            }
+
+            if (editMode) {
+                Surface(
+                    color = Color(0xE6181C20),
+                    shape = RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp),
+                    modifier = Modifier.fillMaxWidth().align(Alignment.BottomCenter)
+                ) {
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(horizontalArrangement = Arrangement.SpaceEvenly, modifier = Modifier.fillMaxWidth()) {
+                            TextButton(onClick = { rotateDeg = (rotateDeg + 90f) % 360f }) {
+                                Text("Rotate 90°", color = Color.White)
+                            }
+                            TextButton(onClick = { flipH = !flipH }) {
+                                Text("Flip H", color = Color.White)
+                            }
+                            TextButton(onClick = { flipV = !flipV }) {
+                                Text("Flip V", color = Color.White)
+                            }
+                        }
+                        Text("Brightness", color = Color.LightGray, style = MaterialTheme.typography.labelSmall)
+                        Slider(value = brightness, onValueChange = { brightness = it }, valueRange = -0.4f..0.4f)
+                        Text("Contrast", color = Color.LightGray, style = MaterialTheme.typography.labelSmall)
+                        Slider(value = contrast, onValueChange = { contrast = it }, valueRange = 0.5f..1.8f)
+                        Row(horizontalArrangement = Arrangement.End, modifier = Modifier.fillMaxWidth()) {
+                            TextButton(onClick = { saveEdited(overwrite = false) }) {
+                                Text("Save Copy", color = Color(0xFF66BB6A))
+                            }
+                            Button(onClick = { saveEdited(overwrite = true) }) {
+                                Text("Save")
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -202,6 +357,7 @@ fun VideoPlayerDialog(
 
     var tracks by remember { mutableStateOf(exoPlayer.currentTracks) }
     var playbackSpeed by remember { mutableFloatStateOf(1f) }
+    var landscapeLocked by remember { mutableStateOf(false) }
     var showAudioDialog by remember { mutableStateOf(false) }
     var showSubtitleDialog by remember { mutableStateOf(false) }
     var showSpeedDialog by remember { mutableStateOf(false) }
@@ -231,15 +387,21 @@ fun VideoPlayerDialog(
         }
         exoPlayer.addListener(listener)
         onDispose {
+            activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
             exoPlayer.removeListener(listener)
             exoPlayer.release()
         }
     }
 
-    BackHandler { onDismiss() }
+    fun closePlayer() {
+        activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+        onDismiss()
+    }
+
+    BackHandler { closePlayer() }
 
     Dialog(
-        onDismissRequest = onDismiss,
+        onDismissRequest = { closePlayer() },
         properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)
     ) {
         BoxWithConstraints(
@@ -261,7 +423,6 @@ fun VideoPlayerDialog(
                 modifier = Modifier.fillMaxSize()
             )
 
-            // Left swipe = Brightness, Right swipe = Volume (center kept clear for controls)
             Row(modifier = Modifier.fillMaxSize()) {
                 Box(
                     modifier = Modifier
@@ -315,7 +476,7 @@ fun VideoPlayerDialog(
                     .align(Alignment.TopCenter),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                IconButton(onClick = onDismiss) {
+                IconButton(onClick = { closePlayer() }) {
                     Icon(Icons.Default.Close, contentDescription = "Close", tint = Color.White)
                 }
                 Text(
@@ -325,6 +486,21 @@ fun VideoPlayerDialog(
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f)
                 )
+                IconButton(onClick = {
+                    landscapeLocked = !landscapeLocked
+                    activity?.requestedOrientation = if (landscapeLocked) {
+                        ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                    } else {
+                        ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+                    }
+                    gestureLabel = if (landscapeLocked) "Landscape" else "Auto Rotate"
+                }) {
+                    Icon(
+                        Icons.Default.ScreenRotation,
+                        contentDescription = "Rotate",
+                        tint = if (landscapeLocked) Color(0xFF66BB6A) else Color.White
+                    )
+                }
                 TextButton(onClick = { showAudioDialog = true }) {
                     Text("Audio", color = Color.White)
                 }
@@ -383,9 +559,7 @@ fun VideoPlayerDialog(
                                     .clickable {
                                         val group = tracks.groups[c.groupIndex].mediaTrackGroup
                                         trackSelector.parameters = trackSelector.buildUponParameters()
-                                            .setOverrideForType(
-                                                TrackSelectionOverride(group, listOf(c.trackIndex))
-                                            )
+                                            .setOverrideForType(TrackSelectionOverride(group, listOf(c.trackIndex)))
                                             .build()
                                         showAudioDialog = false
                                     }
@@ -448,9 +622,7 @@ fun VideoPlayerDialog(
                                     val group = tracks.groups[c.groupIndex].mediaTrackGroup
                                     trackSelector.parameters = trackSelector.buildUponParameters()
                                         .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
-                                        .setOverrideForType(
-                                            TrackSelectionOverride(group, listOf(c.trackIndex))
-                                        )
+                                        .setOverrideForType(TrackSelectionOverride(group, listOf(c.trackIndex)))
                                         .build()
                                     showSubtitleDialog = false
                                 }
