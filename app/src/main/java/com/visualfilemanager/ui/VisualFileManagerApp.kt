@@ -227,8 +227,7 @@ fun VisualFileManagerApp() {
             HintStepInfo(
                 key = "menu",
                 title = "Menu (☰)",
-                body = "Tap Menu to open Extract APK, Text Editor, Terminal, Activity Record, and Smali guide.\nThe menu sheet opens automatically here so you can explore every tool.",
-                autoOpenMenu = true
+                body = "Tap Menu to open Extract APK, Text Editor, Terminal, Activity Record, and Smali guide."
             ),
             HintStepInfo(
                 key = "theme",
@@ -247,8 +246,8 @@ fun VisualFileManagerApp() {
             ),
             HintStepInfo(
                 key = "refresh",
-                title = "Quick Refresh (Swipe + Tap)",
-                body = "Pull down OR tap the refresh icon in any pane header to refresh directory contents.\nCache invalidates automatically so new and renamed files appear fast."
+                title = "Refresh Storage View",
+                body = "Open Menu and tap Refresh Storage View whenever you want to reload directory contents.\nCache invalidates automatically so new and renamed files appear fast."
             ),
             HintStepInfo(
                 key = "settings",
@@ -3128,16 +3127,6 @@ private fun FilePane(
                         )
                     }
                     IconButton(
-                        onClick = { onFocusPane(); onRefresh() },
-                        modifier = Modifier.size(28.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Refresh,
-                            contentDescription = "Quick refresh",
-                            modifier = Modifier.size(15.dp)
-                        )
-                    }
-                    IconButton(
                         onClick = { onFocusPane(); onCopyPath(currentPath) },
                         modifier = Modifier.size(28.dp)
                     ) {
@@ -3156,49 +3145,8 @@ private fun FilePane(
             val canPullToRefresh = listState.firstVisibleItemIndex == 0 && listState.firstVisibleItemScrollOffset == 0
 
             Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .pointerInput(currentPath, canPullToRefresh) {
-                        detectVerticalDragGestures(
-                            onDragEnd = {
-                                if ((refreshReady || pullDistancePx > 8f) && !isRefreshing) {
-                                    onFocusPane()
-                                    onRefresh()
-                                }
-                                pullDistancePx = 0f
-                            },
-                            onDragCancel = { pullDistancePx = 0f },
-                            onVerticalDrag = { change, dragAmount ->
-                                if (canPullToRefresh && (dragAmount > 0f || pullDistancePx > 0f)) {
-                                    change.consume()
-                                    pullDistancePx = (pullDistancePx + dragAmount * 0.65f).coerceIn(0f, refreshThresholdPx * 1.6f)
-                                }
-                            }
-                        )
-                    }
+                modifier = Modifier.fillMaxSize()
             ) {
-                if (pullDistancePx > 8f || isRefreshing) {
-                    Surface(
-                        shape = RoundedCornerShape(999.dp),
-                        color = MaterialTheme.colorScheme.surfaceContainerHighest,
-                        shadowElevation = 4.dp,
-                        modifier = Modifier
-                            .align(Alignment.TopCenter)
-                            .padding(top = 6.dp)
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
-                            Text(
-                                text = if (isRefreshing) "Refreshing..." else if (refreshReady) "Release to refresh" else "Pull to refresh",
-                                style = MaterialTheme.typography.labelSmall
-                            )
-                        }
-                    }
-                }
 
                 if (items.isEmpty()) {
                     Box(
@@ -3237,7 +3185,7 @@ private fun FilePane(
 
                     LazyColumn(
                         state = listState,
-                        contentPadding = PaddingValues(top = if (isRefreshing || pullDistancePx > 16f) 34.dp else 0.dp),
+                        contentPadding = PaddingValues(top = 0.dp),
                         verticalArrangement = Arrangement.spacedBy(5.dp)
                     ) {
                         items(items, key = { it.file.absolutePath }) { entry ->
