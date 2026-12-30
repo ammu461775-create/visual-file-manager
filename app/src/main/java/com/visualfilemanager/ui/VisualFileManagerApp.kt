@@ -245,11 +245,6 @@ fun VisualFileManagerApp() {
                 body = "Toggle Single or Dual panes and drag the split slider to resize both panels.\nScrolling or tapping an inactive pane focuses it right away."
             ),
             HintStepInfo(
-                key = "refresh",
-                title = "Refresh Storage View",
-                body = "Open Menu and tap Refresh Storage View whenever you want to reload directory contents.\nCache invalidates automatically so new and renamed files appear fast."
-            ),
-            HintStepInfo(
                 key = "settings",
                 title = "Settings & APK Patterns",
                 body = "Configure startup paths, storage permissions, APK export directory, and naming rules like {A}_{V}.\nTap the info icon inside Settings to inspect all supported placeholders."
@@ -968,9 +963,7 @@ fun VisualFileManagerApp() {
                                 onCopyPath = { p -> copyPathToClipboard(p, singleTitle) },
                                 onOpenFile = { entry -> handleOpenFile(entry) },
                                 onAction = { entry -> selectedEntry = entry },
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .onGloballyPositioned { hintBounds["refresh"] = it.boundsInRoot() }
+                                modifier = Modifier.fillMaxSize()
                             )
                         } else {
                             Row(
@@ -1003,7 +996,6 @@ fun VisualFileManagerApp() {
                                     modifier = Modifier
                                         .weight(settings.dualSplitRatio)
                                         .fillMaxHeight()
-                                        .onGloballyPositioned { hintBounds["refresh"] = it.boundsInRoot() }
                                 )
                                 FilePane(
                                     title = "Right",
