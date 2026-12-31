@@ -282,8 +282,11 @@ fun VisualFileManagerApp() {
     }
     val lastSeenReleaseVersion = remember { prefs.getString("last_seen_release_version", "") ?: "" }
     var showWhatsNewDialog by remember { mutableStateOf(lastSeenReleaseVersion != currentReleaseVersion) }
-    val releaseNotesItems = remember {
+        val releaseNotesItems = remember {
         listOf(
+            "In-app Send Feedback: Submit bug reports, suggestions, and optional contact details directly from the menu.",
+            "Screenshot attachment: Pick and attach screenshots from your device before sending feedback.",
+            "Cloudflare Worker relay: Delivers feedback reports and attachments securely to Telegram via the backend worker.",
             "Save as folder browser: Navigate folders with .., create new folders, and save with full path feedback.",
             "Editor preferences persistence: Font family, font size, tab size, indent guides, blank symbols, auto-indent, pinch-to-zoom, smooth-mode threshold, and editable function bar.",
             "Live editor controls: Dynamic font rendering, indent guide lines, auto-indentation on Enter, and pinch-to-zoom scaling.",
