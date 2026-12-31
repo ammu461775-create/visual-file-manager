@@ -75,7 +75,10 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import org.json.JSONObject
 import java.io.File
+import java.net.HttpURLConnection
+import java.net.URL
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -196,6 +199,30 @@ fun VisualFileManagerApp() {
     val initialDarkTheme = remember { prefs.getBoolean("dark_theme", false) }
     val initialGreenBar = remember { prefs.getBoolean("green_storage_bar", false) }
     val initialHintsSeen = remember { prefs.getBoolean("hints_seen", false) }
+    val currentReleaseVersion = "v1.1.0"
+    val lastSeenReleaseVersion = remember { prefs.getString("last_seen_release_version", "") ?: "" }
+    var showWhatsNewDialog by remember { mutableStateOf(lastSeenReleaseVersion != currentReleaseVersion) }
+    val releaseNotesItems = remember {
+        listOf(
+            "Save as folder browser: Navigate folders with .., create new folders, and save with full path feedback.",
+            "Editor preferences persistence: Font family, font size, tab size, indent guides, blank symbols, auto-indent, pinch-to-zoom, smooth-mode threshold, and editable function bar.",
+            "Live editor controls: Dynamic font rendering, indent guide lines, auto-indentation on Enter, and pinch-to-zoom scaling.",
+            "External file watcher: Prompts to reload when modified outside or close when deleted."
+        )
+    }
+
+    var githubOwner by remember {
+        mutableStateOf(prefs.getString("github_owner", "ammu461775-create") ?: "ammu461775-create")
+    }
+    var githubRepo by remember {
+        mutableStateOf(prefs.getString("github_repo", "visual-file-manager") ?: "visual-file-manager")
+    }
+    var updateCheckTrigger by remember { mutableIntStateOf(0) }
+    var isCheckingUpdate by remember { mutableStateOf(false) }
+    var updateAvailableTag by remember { mutableStateOf<String?>(null) }
+    var updateDownloadUrl by remember { mutableStateOf<String?>(null) }
+    var updateReleaseNotes by remember { mutableStateOf("") }
+    var showUpdateDialog by remember { mutableStateOf(false) }
 
     var settings by remember {
         mutableStateOf(
@@ -436,8 +463,8 @@ fun VisualFileManagerApp() {
         prefs.edit().putBoolean("hints_seen", true).apply()
     }
 
-    LaunchedEffect(showFeatureHints, hintStep, currentTab, isEditorOpen, showSettingsDialog) {
-        val activeHint = currentTab == 0 && showFeatureHints && !isEditorOpen && !showSettingsDialog
+    LaunchedEffect(showFeatureHints, hintStep, currentTab, isEditorOpen, showSettingsDialog, showWhatsNewDialog) {
+        val activeHint = currentTab == 0 && showFeatureHints && !isEditorOpen && !showSettingsDialog && !showWhatsNewDialog && !showUpdateDialog
         if (!activeHint) {
             return@LaunchedEffect
         }
@@ -471,6 +498,117 @@ fun VisualFileManagerApp() {
         refreshTrigger++
         statusMessage = "Refreshed $paneLabel"
         recordActivity("Refresh", paneLabel)
+    }
+
+    fun normalizeVer(raw: String): List<Int> =
+        raw.trim().removePrefix("v").removePrefix("V")
+            .substringBefore("-")
+            .split(".")
+            .map { part -> part.filter(Char::isDigit).toIntOrNull() ?: 0 }
+
+    fun isRemoteVersionNewer(remoteTag: String, currentTag: String): Boolean {
+        val r = normalizeVer(remoteTag)
+        val c = normalizeVer(currentTag)
+        val maxLen = maxOf(r.size, c.size)
+        for (i in 0 until maxLen) {
+            val rv = r.getOrElse(i) { 0 }
+            val cv = c.getOrElse(i) { 0 }
+            if (rv > cv) return true
+            if (rv < cv) return false
+        }
+        return false
+    }
+
+    fun openDownloadUrl(url: String) {
+        try {
+            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(intent)
+        } catch (_: Exception) {
+            Toast.makeText(context, "Unable to open download link", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    LaunchedEffect(githubOwner, githubRepo, currentReleaseVersion, updateCheckTrigger) {
+        val owner = githubOwner.trim()
+        val repo = githubRepo.trim()
+        if (owner.isEmpty() || repo.isEmpty()) return@LaunchedEffect
+        val forceCheck = updateCheckTrigger > 0
+        val now = System.currentTimeMillis()
+        val lastCheck = prefs.getLong("last_update_check_ms", 0L)
+        val cachedTag = prefs.getString("cached_latest_tag", "") ?: ""
+        val cachedUrl = prefs.getString("cached_latest_url", "") ?: ""
+        val cachedBody = prefs.getString("cached_latest_body", "") ?: ""
+        val dismissedTag = prefs.getString("dismissed_update_tag", "") ?: ""
+
+        if (!forceCheck && now - lastCheck < 6 * 60 * 60 * 1000L && cachedTag.isNotBlank() && cachedUrl.isNotBlank()) {
+            if (isRemoteVersionNewer(cachedTag, currentReleaseVersion) && cachedTag != dismissedTag) {
+                updateAvailableTag = cachedTag
+                updateDownloadUrl = cachedUrl
+                updateReleaseNotes = cachedBody
+                showUpdateDialog = true
+            }
+            return@LaunchedEffect
+        }
+
+        isCheckingUpdate = true
+        val result = withContext(Dispatchers.IO) {
+            try {
+                val apiUrl = URL("https://api.github.com/repos/$owner/$repo/releases/latest")
+                val conn = (apiUrl.openConnection() as HttpURLConnection).apply {
+                    requestMethod = "GET"
+                    connectTimeout = 8000
+                    readTimeout = 8000
+                    setRequestProperty("Accept", "application/vnd.github+json")
+                    setRequestProperty("User-Agent", "VisualFileManager")
+                }
+                if (conn.responseCode == 200) {
+                    val jsonText = conn.inputStream.bufferedReader().use { it.readText() }
+                    val obj = JSONObject(jsonText)
+                    val tag = obj.optString("tag_name", "")
+                    val body = obj.optString("body", "")
+                    val htmlUrl = obj.optString("html_url", "https://github.com/$owner/$repo/releases/latest")
+                    val assets = obj.optJSONArray("assets")
+                    var apkUrl: String? = null
+                    if (assets != null) {
+                        for (i in 0 until assets.length()) {
+                            val asset = assets.optJSONObject(i) ?: continue
+                            val name = asset.optString("name", "")
+                            val dl = asset.optString("browser_download_url", "")
+                            if (name.endsWith(".apk", ignoreCase = true) && dl.isNotBlank()) {
+                                apkUrl = dl
+                                break
+                            }
+                        }
+                    }
+                    Triple(tag, apkUrl ?: htmlUrl, body)
+                } else null
+            } catch (_: Exception) {
+                null
+            }
+        }
+
+        if (result != null) {
+            val (tag, url, body) = result
+            prefs.edit()
+                .putLong("last_update_check_ms", now)
+                .putString("cached_latest_tag", tag)
+                .putString("cached_latest_url", url)
+                .putString("cached_latest_body", body)
+                .apply()
+            if (tag.isNotBlank() && isRemoteVersionNewer(tag, currentReleaseVersion) && (forceCheck || tag != dismissedTag)) {
+                updateAvailableTag = tag
+                updateDownloadUrl = url
+                updateReleaseNotes = body
+                showUpdateDialog = true
+            } else if (forceCheck) {
+                Toast.makeText(context, "You are on the latest version ($currentReleaseVersion)", Toast.LENGTH_SHORT).show()
+            }
+        } else if (forceCheck) {
+            Toast.makeText(context, "Could not check updates right now", Toast.LENGTH_SHORT).show()
+        }
+        isCheckingUpdate = false
     }
 
     fun openFileInEditor(file: File?) {
@@ -633,6 +771,11 @@ fun VisualFileManagerApp() {
             videoPlayerFile != null -> videoPlayerFile = null
             archiveExtractTarget != null -> archiveExtractTarget = null
             detailsTarget != null -> detailsTarget = null
+            showUpdateDialog -> showUpdateDialog = false
+            showWhatsNewDialog -> {
+                prefs.edit().putString("last_seen_release_version", currentReleaseVersion).apply()
+                showWhatsNewDialog = false
+            }
             showSaveAsNewFolderDialog -> showSaveAsNewFolderDialog = false
             showSyntaxManagerDialog -> showSyntaxManagerDialog = false
             showEditFunctionBarDialog -> showEditFunctionBarDialog = false
@@ -1153,7 +1296,7 @@ fun VisualFileManagerApp() {
                 onFinished = { waterDropKey = 0 }
             )
 
-            if (currentTab == 0 && showFeatureHints && !isEditorOpen && !showSettingsDialog) {
+            if (currentTab == 0 && showFeatureHints && !isEditorOpen && !showSettingsDialog && !showWhatsNewDialog && !showUpdateDialog) {
                 val hint = featureHints[hintStep.coerceIn(0, featureHints.lastIndex)]
                 val targetRect = hintBounds[hint.key]
                 AnchoredFeatureHintOverlay(
@@ -2150,6 +2293,139 @@ fun VisualFileManagerApp() {
             )
         }
 
+        if (showUpdateDialog && updateAvailableTag != null && updateDownloadUrl != null) {
+            val tag = updateAvailableTag!!
+            val dlUrl = updateDownloadUrl!!
+            val parsedNotes = remember(updateReleaseNotes, releaseNotesItems) {
+                val lines = updateReleaseNotes
+                    .lines()
+                    .map { it.trim().removePrefix("-").removePrefix("*").removePrefix("•").trim() }
+                    .filter { it.isNotBlank() }
+                if (lines.isNotEmpty()) lines else releaseNotesItems
+            }
+            AlertDialog(
+                containerColor = dialogContainer,
+                onDismissRequest = { showUpdateDialog = false },
+                title = {
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text("New Version Found", fontWeight = FontWeight.Bold)
+                        Text(
+                            "Current: $currentReleaseVersion  •  Latest: $tag",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = colorScheme.primary
+                        )
+                    }
+                },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(
+                            "What's updated in $tag:",
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        LazyColumn(
+                            modifier = Modifier.heightIn(max = 280.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            items(parsedNotes) { note ->
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalAlignment = Alignment.Top
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .padding(top = 6.dp)
+                                            .size(6.dp)
+                                            .clip(CircleShape)
+                                            .background(colorScheme.primary)
+                                    )
+                                    Text(
+                                        text = note,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        lineHeight = 18.sp,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                },
+                confirmButton = {
+                    Button(
+                        onClick = {
+                            showUpdateDialog = false
+                            openDownloadUrl(dlUrl)
+                        }
+                    ) { Text("Download Now") }
+                },
+                dismissButton = {
+                    TextButton(
+                        onClick = {
+                            prefs.edit().putString("dismissed_update_tag", tag).apply()
+                            showUpdateDialog = false
+                        }
+                    ) { Text("Later") }
+                }
+            )
+        }
+
+        if (showWhatsNewDialog) {
+            AlertDialog(
+                containerColor = dialogContainer,
+                onDismissRequest = {
+                    prefs.edit().putString("last_seen_release_version", currentReleaseVersion).apply()
+                    showWhatsNewDialog = false
+                },
+                title = {
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text("What's New", fontWeight = FontWeight.Bold)
+                        Text(
+                            "Visual File Manager $currentReleaseVersion",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = colorScheme.primary
+                        )
+                    }
+                },
+                text = {
+                    LazyColumn(
+                        modifier = Modifier.heightIn(max = 320.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        items(releaseNotesItems) { note ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.Top
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .padding(top = 6.dp)
+                                        .size(6.dp)
+                                        .clip(CircleShape)
+                                        .background(colorScheme.primary)
+                                )
+                                Text(
+                                    text = note,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    lineHeight = 18.sp,
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                        }
+                    }
+                },
+                confirmButton = {
+                    Button(
+                        onClick = {
+                            prefs.edit().putString("last_seen_release_version", currentReleaseVersion).apply()
+                            showWhatsNewDialog = false
+                        }
+                    ) { Text("Got it") }
+                }
+            )
+        }
+
         if (showSaveAsDialog) {
             val entries = remember(saveAsDir, settings.showHiddenFiles) {
                 val list = saveAsDir.listFiles()?.toList().orEmpty()
@@ -2831,6 +3107,8 @@ fun VisualFileManagerApp() {
         if (showSettingsDialog) {
             var exportPathDraft by remember(settings.apkExportPath) { mutableStateOf(settings.apkExportPath) }
             var patternDraft by remember(settings.apkNamePattern) { mutableStateOf(settings.apkNamePattern) }
+            var ownerDraft by remember(githubOwner) { mutableStateOf(githubOwner) }
+            var repoDraft by remember(githubRepo) { mutableStateOf(githubRepo) }
             var pathSelectionExpanded by remember { mutableStateOf(false) }
             var leftStartupDraft by remember(leftStartupPath) { mutableStateOf(leftStartupPath) }
             var rightStartupDraft by remember(rightStartupPath) { mutableStateOf(rightStartupPath) }
@@ -3013,6 +3291,43 @@ fun VisualFileManagerApp() {
                                 modifier = Modifier.padding(top = 4.dp)
                             )
                         }
+                        item {
+                            HorizontalDivider()
+                            Text("GitHub Updates", fontWeight = FontWeight.SemiBold, color = colorScheme.primary)
+                            OutlinedTextField(
+                                value = ownerDraft,
+                                onValueChange = { ownerDraft = it },
+                                label = { Text("GitHub Owner") },
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            OutlinedTextField(
+                                value = repoDraft,
+                                onValueChange = { repoDraft = it },
+                                label = { Text("GitHub Repo") },
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            OutlinedButton(
+                                enabled = !isCheckingUpdate,
+                                onClick = {
+                                    val cleanOwner = ownerDraft.trim().ifBlank { "ammu461775-create" }
+                                    val cleanRepo = repoDraft.trim().ifBlank { "visual-file-manager" }
+                                    githubOwner = cleanOwner
+                                    githubRepo = cleanRepo
+                                    prefs.edit()
+                                        .putString("github_owner", cleanOwner)
+                                        .putString("github_repo", cleanRepo)
+                                        .remove("dismissed_update_tag")
+                                        .putLong("last_update_check_ms", 0L)
+                                        .apply()
+                                    updateCheckTrigger++
+                                },
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(if (isCheckingUpdate) "Checking..." else "Check for Updates")
+                            }
+                        }
                     }
                 },
                 confirmButton = {
@@ -3023,6 +3338,14 @@ fun VisualFileManagerApp() {
                         rightStartupPath = cleanRight
                         if (File(cleanLeft).exists()) leftPath = cleanLeft
                         if (File(cleanRight).exists()) rightPath = cleanRight
+                        val cleanOwner = ownerDraft.trim().ifBlank { "ammu461775-create" }
+                        val cleanRepo = repoDraft.trim().ifBlank { "visual-file-manager" }
+                        githubOwner = cleanOwner
+                        githubRepo = cleanRepo
+                        prefs.edit()
+                            .putString("github_owner", cleanOwner)
+                            .putString("github_repo", cleanRepo)
+                            .apply()
                         settings = settings.copy(
                             apkExportPath = exportPathDraft.ifBlank { settings.apkExportPath },
                             apkNamePattern = patternDraft.ifBlank { "{A}_{V}" }
