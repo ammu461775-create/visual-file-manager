@@ -1,4 +1,4 @@
-package com.example.visualfilemanager
+package com.visualfilemanager
 
 import android.content.Intent
 import android.net.Uri
