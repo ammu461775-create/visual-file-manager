@@ -197,6 +197,13 @@ fun VisualFileManagerApp() {
     val scope = rememberCoroutineScope()
 
     val prefs = remember { context.getSharedPreferences("vfm_prefs", Context.MODE_PRIVATE) }
+    LaunchedEffect(Unit) {
+        prefs.edit()
+            .remove("github_owner")
+            .remove("github_repo")
+            .apply()
+    }
+
     val initialDarkTheme = remember { prefs.getBoolean("dark_theme", false) }
     val initialGreenBar = remember { prefs.getBoolean("green_storage_bar", false) }
     val initialHintsSeen = remember { prefs.getBoolean("hints_seen", false) }
@@ -216,12 +223,8 @@ fun VisualFileManagerApp() {
         )
     }
 
-    var githubOwner by remember {
-        mutableStateOf(prefs.getString("github_owner", "ammu461775-create") ?: "ammu461775-create")
-    }
-    var githubRepo by remember {
-        mutableStateOf(prefs.getString("github_repo", "visual-file-manager") ?: "visual-file-manager")
-    }
+    val lockedGithubOwner = "ammu461775-create"
+    val lockedGithubRepo = "visual-file-manager"
     var updateCheckTrigger by remember { mutableIntStateOf(0) }
     var isCheckingUpdate by remember { mutableStateOf(false) }
     var updateAvailableTag by remember { mutableStateOf<String?>(null) }
@@ -535,10 +538,9 @@ fun VisualFileManagerApp() {
         }
     }
 
-    LaunchedEffect(githubOwner, githubRepo, currentReleaseVersion, updateCheckTrigger) {
-        val owner = githubOwner.trim()
-        val repo = githubRepo.trim()
-        if (owner.isEmpty() || repo.isEmpty()) return@LaunchedEffect
+    LaunchedEffect(currentReleaseVersion, updateCheckTrigger) {
+        val owner = lockedGithubOwner
+        val repo = lockedGithubRepo
         val forceCheck = updateCheckTrigger > 0
         val now = System.currentTimeMillis()
         val lastCheck = prefs.getLong("last_update_check_ms", 0L)
@@ -3111,8 +3113,6 @@ fun VisualFileManagerApp() {
         if (showSettingsDialog) {
             var exportPathDraft by remember(settings.apkExportPath) { mutableStateOf(settings.apkExportPath) }
             var patternDraft by remember(settings.apkNamePattern) { mutableStateOf(settings.apkNamePattern) }
-            var ownerDraft by remember(githubOwner) { mutableStateOf(githubOwner) }
-            var repoDraft by remember(githubRepo) { mutableStateOf(githubRepo) }
             var pathSelectionExpanded by remember { mutableStateOf(false) }
             var leftStartupDraft by remember(leftStartupPath) { mutableStateOf(leftStartupPath) }
             var rightStartupDraft by remember(rightStartupPath) { mutableStateOf(rightStartupPath) }
@@ -3298,31 +3298,13 @@ fun VisualFileManagerApp() {
                         item {
                             HorizontalDivider()
                             Text("GitHub Updates", fontWeight = FontWeight.SemiBold, color = colorScheme.primary)
-                            OutlinedTextField(
-                                value = ownerDraft,
-                                onValueChange = { ownerDraft = it },
-                                label = { Text("GitHub Owner") },
-                                singleLine = true,
-                                modifier = Modifier.fillMaxWidth()
-                            )
-                            OutlinedTextField(
-                                value = repoDraft,
-                                onValueChange = { repoDraft = it },
-                                label = { Text("GitHub Repo") },
-                                singleLine = true,
-                                modifier = Modifier.fillMaxWidth()
-                            )
                             OutlinedButton(
                                 enabled = !isCheckingUpdate,
                                 onClick = {
-                                    val cleanOwner = ownerDraft.trim().ifBlank { "ammu461775-create" }
-                                    val cleanRepo = repoDraft.trim().ifBlank { "visual-file-manager" }
-                                    githubOwner = cleanOwner
-                                    githubRepo = cleanRepo
                                     prefs.edit()
-                                        .putString("github_owner", cleanOwner)
-                                        .putString("github_repo", cleanRepo)
                                         .remove("dismissed_update_tag")
+                                        .remove("github_owner")
+                                        .remove("github_repo")
                                         .putLong("last_update_check_ms", 0L)
                                         .apply()
                                     updateCheckTrigger++
@@ -3342,14 +3324,6 @@ fun VisualFileManagerApp() {
                         rightStartupPath = cleanRight
                         if (File(cleanLeft).exists()) leftPath = cleanLeft
                         if (File(cleanRight).exists()) rightPath = cleanRight
-                        val cleanOwner = ownerDraft.trim().ifBlank { "ammu461775-create" }
-                        val cleanRepo = repoDraft.trim().ifBlank { "visual-file-manager" }
-                        githubOwner = cleanOwner
-                        githubRepo = cleanRepo
-                        prefs.edit()
-                            .putString("github_owner", cleanOwner)
-                            .putString("github_repo", cleanRepo)
-                            .apply()
                         settings = settings.copy(
                             apkExportPath = exportPathDraft.ifBlank { settings.apkExportPath },
                             apkNamePattern = patternDraft.ifBlank { "{A}_{V}" }
