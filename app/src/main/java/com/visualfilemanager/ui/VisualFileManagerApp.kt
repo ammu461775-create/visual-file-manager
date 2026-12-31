@@ -4,12 +4,17 @@ import android.app.Activity
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
@@ -77,6 +82,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
@@ -84,6 +90,68 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import kotlin.math.roundToInt
+
+private const val VFM_FEEDBACK_WORKER_URL = "https://vfm-feedback.ammu461775.workers.dev"
+
+private suspend fun sendFeedbackToWorker(
+    context: Context,
+    note: String,
+    screenshotUri: Uri?
+): Result<Unit> = withContext(Dispatchers.IO) {
+    try {
+        val boundary = "----VFMFeedback${System.currentTimeMillis()}"
+        val lineEnd = "\r\n"
+
+        val screenshotBytes = screenshotUri?.let { uri ->
+            context.contentResolver.openInputStream(uri)?.use { input ->
+                val raw = BitmapFactory.decodeStream(input) ?: return@use null
+                val out = ByteArrayOutputStream()
+                raw.compress(Bitmap.CompressFormat.JPEG, 80, out)
+                out.toByteArray()
+            }
+        }
+
+        val caption = buildString {
+            appendLine("📩 Visual File Manager Feedback")
+            appendLine("Version: ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})")
+            appendLine("Device: ${Build.MANUFACTURER} ${Build.MODEL} (Android ${Build.VERSION.RELEASE})")
+            appendLine()
+            append(note.trim())
+        }
+
+        val conn = (URL(VFM_FEEDBACK_WORKER_URL).openConnection() as HttpURLConnection).apply {
+            requestMethod = "POST"
+            doOutput = true
+            connectTimeout = 15000
+            readTimeout = 25000
+            setRequestProperty("Content-Type", "multipart/form-data; boundary=$boundary")
+        }
+
+        conn.outputStream.use { out ->
+            out.write("--$boundary${lineEnd}Content-Disposition: form-data; name=\"caption\"${lineEnd}${lineEnd}".toByteArray(Charsets.UTF_8))
+            out.write(caption.toByteArray(Charsets.UTF_8))
+            out.write(lineEnd.toByteArray(Charsets.UTF_8))
+
+            if (screenshotBytes != null && screenshotBytes.isNotEmpty()) {
+                out.write(
+                    "--$boundary${lineEnd}Content-Disposition: form-data; name=\"photo\"; filename=\"screenshot.jpg\"${lineEnd}Content-Type: image/jpeg${lineEnd}${lineEnd}".toByteArray(Charsets.UTF_8)
+                )
+                out.write(screenshotBytes)
+                out.write(lineEnd.toByteArray(Charsets.UTF_8))
+            }
+
+            out.write("--$boundary--$lineEnd".toByteArray(Charsets.UTF_8))
+            out.flush()
+        }
+
+        val code = conn.responseCode
+        conn.disconnect()
+        if (code in 200..299) Result.success(Unit)
+        else Result.failure(IllegalStateException("Upload failed (HTTP $code)"))
+    } catch (e: Exception) {
+        Result.failure(e)
+    }
+}
 
 private enum class ApkSortMode(val label: String) {
     NAME("Name"),
@@ -295,6 +363,16 @@ fun VisualFileManagerApp() {
 
     var showMenuSheet by remember { mutableStateOf(false) }
     var showSettingsDialog by remember { mutableStateOf(false) }
+    var showFeedbackDialog by remember { mutableStateOf(false) }
+    var feedbackNote by remember { mutableStateOf("") }
+    var screenshotUri by remember { mutableStateOf<Uri?>(null) }
+    var isSendingFeedback by remember { mutableStateOf(false) }
+
+    val pickScreenshotLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri != null) screenshotUri = uri
+    }
     var showApkPatternInfoDialog by remember { mutableStateOf(false) }
     var showStoragePermDialog by remember { mutableStateOf(false) }
     var selectedEntry by remember { mutableStateOf<FileEntry?>(null) }
@@ -3201,6 +3279,17 @@ fun VisualFileManagerApp() {
                             }
                         }
                         item {
+                            OutlinedButton(
+                                onClick = {
+                                    showSettingsDialog = false
+                                    showFeedbackDialog = true
+                                },
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text("Send Feedback")
+                            }
+                        }
+                        item {
                             HorizontalDivider()
                             Row(
                                 modifier = Modifier
@@ -3334,6 +3423,86 @@ fun VisualFileManagerApp() {
                     }) { Text("Save") }
                 },
                 dismissButton = { TextButton(onClick = { showSettingsDialog = false }) { Text("Cancel") } }
+            )
+        }
+
+        if (showFeedbackDialog) {
+            val previewBitmap = remember(screenshotUri) {
+                screenshotUri?.let { uri ->
+                    runCatching {
+                        context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it) }
+                    }.getOrNull()
+                }
+            }
+
+            AlertDialog(
+                containerColor = dialogContainer,
+                onDismissRequest = { if (!isSendingFeedback) showFeedbackDialog = false },
+                title = { Text("Send Feedback") },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        OutlinedTextField(
+                            value = feedbackNote,
+                            onValueChange = { feedbackNote = it },
+                            label = { Text("Describe issue or suggestion") },
+                            minLines = 3,
+                            maxLines = 6,
+                            enabled = !isSendingFeedback,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedButton(
+                                enabled = !isSendingFeedback,
+                                onClick = {
+                                    pickScreenshotLauncher.launch(
+                                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                    )
+                                }
+                            ) {
+                                Text(if (screenshotUri == null) "Attach Screenshot" else "Change Screenshot")
+                            }
+                            if (screenshotUri != null) {
+                                TextButton(
+                                    enabled = !isSendingFeedback,
+                                    onClick = { screenshotUri = null }
+                                ) { Text("Remove") }
+                            }
+                        }
+                        previewBitmap?.let { bmp ->
+                            Image(
+                                bitmap = bmp.asImageBitmap(),
+                                contentDescription = "Screenshot preview",
+                                modifier = Modifier.fillMaxWidth().height(140.dp)
+                            )
+                        }
+                    }
+                },
+                confirmButton = {
+                    Button(
+                        enabled = !isSendingFeedback && feedbackNote.isNotBlank(),
+                        onClick = {
+                            isSendingFeedback = true
+                            scope.launch {
+                                val res = sendFeedbackToWorker(context, feedbackNote, screenshotUri)
+                                isSendingFeedback = false
+                                res.onSuccess {
+                                    feedbackNote = ""
+                                    screenshotUri = null
+                                    showFeedbackDialog = false
+                                    Toast.makeText(context, "Feedback sent", Toast.LENGTH_SHORT).show()
+                                }.onFailure { err ->
+                                    Toast.makeText(context, err.message ?: "Failed", Toast.LENGTH_LONG).show()
+                                }
+                            }
+                        }
+                    ) { Text(if (isSendingFeedback) "Sending..." else "Send") }
+                },
+                dismissButton = {
+                    TextButton(
+                        enabled = !isSendingFeedback,
+                        onClick = { showFeedbackDialog = false }
+                    ) { Text("Cancel") }
+                }
             )
         }
     }
