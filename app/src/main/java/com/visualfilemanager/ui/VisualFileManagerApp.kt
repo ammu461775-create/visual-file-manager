@@ -58,6 +58,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.core.graphics.drawable.toBitmap
 import com.visualfilemanager.data.SmaliInstructionsData
+import com.visualfilemanager.installApkFile
 import com.visualfilemanager.model.FileEntry
 import com.visualfilemanager.model.ManagerSettings
 import com.visualfilemanager.model.PaneMode
@@ -398,7 +399,11 @@ fun VisualFileManagerApp() {
                 videoPlayerFile = file
                 recordActivity("Video", "Playing ${file.name}")
             }
-            "zip", "apk", "apks", "xapk", "jar", "obb", "7z", "rar", "tar", "gz" -> {
+            "apk" -> {
+                installApkFile(context, file)
+                recordActivity("APK", "Install prompt for ${file.name}")
+            }
+            "zip", "apks", "xapk", "jar", "obb", "7z", "rar", "tar", "gz" -> {
                 archiveExtractTarget = entry
                 recordActivity("Archive", "Prompted extract for ${file.name}")
             }
@@ -1207,6 +1212,13 @@ fun VisualFileManagerApp() {
                     Text(entry.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                     Text("${meta.label} (${meta.badge}) • ${StorageScanner.formatSize(entry.sizeBytes)} • ${entry.percentOfParent.toInt()}%", style = MaterialTheme.typography.bodySmall)
                     HorizontalDivider()
+                    if (file.isFile && file.extension.equals("apk", ignoreCase = true)) {
+                        MenuActionRow("Install APK") {
+                            selectedEntry = null
+                            installApkFile(context, file)
+                            recordActivity("APK", "Install prompt for ${file.name}")
+                        }
+                    }
                     MenuActionRow("Copy to other pane (${oppositeDir().name})") {
                         val dest = oppositeDir()
                         selectedEntry = null
