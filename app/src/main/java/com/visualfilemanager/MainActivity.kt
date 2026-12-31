@@ -1,6 +1,8 @@
 package com.visualfilemanager
 
+import android.content.pm.PackageManager
 import android.graphics.Color
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
@@ -26,8 +28,32 @@ class MainActivity : ComponentActivity() {
             StoragePermissionHelper.requestStoragePermission(this)
         }
 
+        val currentVersionName = getCurrentAppVersionName()
+
         setContent {
             VisualFileManagerApp()
+            VisualFileManagerUpdateDialog(
+                owner = "ammu461775-create",
+                repo = "visual-file-manager",
+                currentVersionName = currentVersionName
+            )
+        }
+    }
+
+    private fun getCurrentAppVersionName(): String {
+        return try {
+            val info = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                packageManager.getPackageInfo(
+                    packageName,
+                    PackageManager.PackageInfoFlags.of(0)
+                )
+            } else {
+                @Suppress("DEPRECATION")
+                packageManager.getPackageInfo(packageName, 0)
+            }
+            info.versionName ?: "1.0.0"
+        } catch (_: Exception) {
+            "1.0.0"
         }
     }
 
