@@ -59,6 +59,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.core.graphics.drawable.toBitmap
+import com.visualfilemanager.BuildConfig
 import com.visualfilemanager.data.SmaliInstructionsData
 import com.visualfilemanager.installApkFile
 import com.visualfilemanager.model.FileEntry
@@ -199,7 +200,11 @@ fun VisualFileManagerApp() {
     val initialDarkTheme = remember { prefs.getBoolean("dark_theme", false) }
     val initialGreenBar = remember { prefs.getBoolean("green_storage_bar", false) }
     val initialHintsSeen = remember { prefs.getBoolean("hints_seen", false) }
-    val currentReleaseVersion = "v1.1.0"
+    val currentReleaseVersion = remember {
+        val raw = BuildConfig.VERSION_NAME.trim()
+        if (raw.isEmpty()) "v1.1.0"
+        else if (raw.startsWith("v", ignoreCase = true)) raw else "v$raw"
+    }
     val lastSeenReleaseVersion = remember { prefs.getString("last_seen_release_version", "") ?: "" }
     var showWhatsNewDialog by remember { mutableStateOf(lastSeenReleaseVersion != currentReleaseVersion) }
     val releaseNotesItems = remember {
@@ -1709,7 +1714,6 @@ fun VisualFileManagerApp() {
             )
         }
 
-        // Editor & remaining dialogs (unchanged)
         if (isEditorOpen) {
             val fileName = editorFile?.name ?: "untitled"
             val isDirty = editorValue.text != editorOriginalText
