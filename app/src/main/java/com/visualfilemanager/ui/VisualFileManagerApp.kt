@@ -9,6 +9,7 @@ import android.graphics.BitmapFactory
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
+import android.os.Environment
 import android.provider.Settings
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
@@ -151,6 +152,135 @@ private suspend fun sendFeedbackToWorker(
     } catch (e: Exception) {
         Result.failure(e)
     }
+}
+
+
+private data class RecycleEntry(
+    val id: String,
+    val originalPath: String,
+    val recycleFile: File,
+    val sizeBytes: Long,
+    val deletedAtMillis: Long
+)
+
+private fun getRecycleBinDir(context: Context): File {
+    val base = context.getExternalFilesDir(null)
+        ?: File(Environment.getExternalStorageDirectory(), "Android/data/${context.packageName}/files")
+    return File(base, ".vfm_recycle_bin").apply { mkdirs() }
+}
+
+private fun getRecycleMetaFile(context: Context): File = File(getRecycleBinDir(context), "meta.json")
+
+private fun calculateFolderSizeBytes(target: File): Long {
+    if (!target.exists()) return 0L
+    if (target.isFile) return target.length()
+    var total = 0L
+    val children = target.listFiles() ?: return 0L
+    for (child in children) {
+        total += if (child.isDirectory) calculateFolderSizeBytes(child) else child.length()
+    }
+    return total
+}
+
+private fun loadRecycleEntries(context: Context): List<RecycleEntry> {
+    val metaFile = getRecycleMetaFile(context)
+    if (!metaFile.exists()) return emptyList()
+    return try {
+        val root = JSONObject(metaFile.readText(Charsets.UTF_8))
+        val binDir = getRecycleBinDir(context)
+        val result = mutableListOf<RecycleEntry>()
+        val keys = root.keys()
+        while (keys.hasNext()) {
+            val id = keys.next()
+            val obj = root.optJSONObject(id) ?: continue
+            val storedName = obj.optString("stored_name", "")
+            val file = File(binDir, storedName)
+            if (storedName.isNotBlank() && file.exists()) {
+                result.add(
+                    RecycleEntry(
+                        id = id,
+                        originalPath = obj.optString("original_path", ""),
+                        recycleFile = file,
+                        sizeBytes = calculateFolderSizeBytes(file),
+                        deletedAtMillis = obj.optLong("deleted_at", 0L)
+                    )
+                )
+            }
+        }
+        result.sortedByDescending { it.deletedAtMillis }
+    } catch (_: Exception) {
+        emptyList()
+    }
+}
+
+private fun saveRecycleEntries(context: Context, entries: List<RecycleEntry>) {
+    val root = JSONObject()
+    for (entry in entries) {
+        val obj = JSONObject().apply {
+            put("stored_name", entry.recycleFile.name)
+            put("original_path", entry.originalPath)
+            put("size_bytes", entry.sizeBytes)
+            put("deleted_at", entry.deletedAtMillis)
+        }
+        root.put(entry.id, obj)
+    }
+    getRecycleMetaFile(context).writeText(root.toString(), Charsets.UTF_8)
+}
+
+private fun moveToRecycleBin(context: Context, source: File): Result<RecycleEntry> {
+    if (!source.exists()) return Result.failure(IllegalStateException("File not found"))
+    val binDir = getRecycleBinDir(context)
+    val id = "${System.currentTimeMillis()}_${source.name.hashCode()}"
+    val dest = File(binDir, "${id}_${source.name}")
+    val moved = source.renameTo(dest)
+    if (!moved) {
+        try {
+            if (source.isDirectory) source.copyRecursively(dest, overwrite = true)
+            else source.copyTo(dest, overwrite = true)
+            val deleted = if (source.isDirectory) source.deleteRecursively() else source.delete()
+            if (!deleted) {
+                if (dest.isDirectory) dest.deleteRecursively() else dest.delete()
+                return Result.failure(IllegalStateException("Could not remove original after copying"))
+            }
+        } catch (e: Exception) {
+            return Result.failure(e)
+        }
+    }
+    val entry = RecycleEntry(
+        id = id,
+        originalPath = source.absolutePath,
+        recycleFile = dest,
+        sizeBytes = calculateFolderSizeBytes(dest),
+        deletedAtMillis = System.currentTimeMillis()
+    )
+    saveRecycleEntries(context, loadRecycleEntries(context).toMutableList().apply { add(0, entry) })
+    return Result.success(entry)
+}
+
+private fun restoreFromRecycleBin(context: Context, entry: RecycleEntry): Result<File> {
+    val target = File(entry.originalPath)
+    target.parentFile?.mkdirs()
+    val finalTarget = if (target.exists()) File(target.parentFile, "restored_${System.currentTimeMillis()}_${target.name}") else target
+    val moved = entry.recycleFile.renameTo(finalTarget)
+    if (!moved) {
+        try {
+            if (entry.recycleFile.isDirectory) entry.recycleFile.copyRecursively(finalTarget, overwrite = true)
+            else entry.recycleFile.copyTo(finalTarget, overwrite = true)
+            val deleted = if (entry.recycleFile.isDirectory) entry.recycleFile.deleteRecursively() else entry.recycleFile.delete()
+            if (!deleted) return Result.failure(IllegalStateException("Restored copy, but could not clean recycle copy"))
+        } catch (e: Exception) {
+            return Result.failure(e)
+        }
+    }
+    saveRecycleEntries(context, loadRecycleEntries(context).filterNot { it.id == entry.id })
+    return Result.success(finalTarget)
+}
+
+private fun deletePermanentlyFromRecycle(context: Context, entry: RecycleEntry) {
+    if (entry.recycleFile.exists()) {
+        if (entry.recycleFile.isDirectory) entry.recycleFile.deleteRecursively() else entry.recycleFile.delete()
+    }
+    saveRecycleEntries(context, loadRecycleEntries(context).filterNot { it.id == entry.id })
 }
 
 private enum class ApkSortMode(val label: String) {
@@ -369,6 +499,16 @@ fun VisualFileManagerApp() {
     var feedbackNote by remember { mutableStateOf("") }
     var screenshotUri by remember { mutableStateOf<Uri?>(null) }
     var isSendingFeedback by remember { mutableStateOf(false) }
+    var recycleEntries by remember { mutableStateOf(loadRecycleEntries(context)) }
+    var recycleBinBytes by remember { mutableStateOf(recycleEntries.sumOf { it.sizeBytes }) }
+    var pendingDeleteFile by remember { mutableStateOf<File?>(null) }
+    var showRecycleBinDialog by remember { mutableStateOf(false) }
+
+    fun refreshRecycleBinStats() {
+        val list = loadRecycleEntries(context)
+        recycleEntries = list
+        recycleBinBytes = list.sumOf { it.sizeBytes }
+    }
 
     val pickScreenshotLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
@@ -854,6 +994,8 @@ fun VisualFileManagerApp() {
     BackHandler(enabled = true) {
         when {
             showFeatureHints -> completeHintsTour()
+            pendingDeleteFile != null -> pendingDeleteFile = null
+            showRecycleBinDialog -> showRecycleBinDialog = false
             imageViewerFile != null -> imageViewerFile = null
             videoPlayerFile != null -> videoPlayerFile = null
             archiveExtractTarget != null -> archiveExtractTarget = null
@@ -1142,10 +1284,12 @@ fun VisualFileManagerApp() {
                                                 val paths = selectedPaths.toList()
                                                 clearSelection()
                                                 scope.launch {
-                                                    val okCount = withContext(Dispatchers.IO) {
-                                                        paths.count { FileOps.deleteItem(File(it)) }
+                                                    val results = withContext(Dispatchers.IO) {
+                                                        paths.map { moveToRecycleBin(context, File(it)).isSuccess }
                                                     }
-                                                    showStatusAndToast("Delete", "Deleted $okCount/${paths.size}")
+                                                    refreshRecycleBinStats()
+                                                    val okCount = results.count { it }
+                                                    showStatusAndToast("Recycle Bin", "Moved $okCount/${paths.size} to Recycle Bin")
                                                     StorageScanner.invalidateCache()
                                                     refreshTrigger++
                                                 }
@@ -1656,16 +1800,100 @@ fun VisualFileManagerApp() {
                         }
                     }
                     MenuActionRow("Delete") {
+                        pendingDeleteFile = file
                         selectedEntry = null
-                        statusMessage = "Deleting ${file.name}..."
-                        scope.launch {
-                            val ok = withContext(Dispatchers.IO) { FileOps.deleteItem(file) }
-                            showStatusAndToast("Delete", if (ok) "Deleted ${file.name}" else "Delete failed")
-                            StorageScanner.invalidateCache(); refreshTrigger++
-                        }
                     }
                 }
             }
+        }
+
+        if (showRecycleBinDialog) {
+            AlertDialog(
+                containerColor = dialogContainer,
+                onDismissRequest = { showRecycleBinDialog = false },
+                title = { Text("Recycle Bin") },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("${recycleEntries.size} items • ${StorageScanner.formatSize(recycleBinBytes)} used")
+                        if (recycleEntries.isEmpty()) {
+                            Text("Recycle Bin is empty.")
+                        } else {
+                            LazyColumn(modifier = Modifier.heightIn(max = 420.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                items(recycleEntries, key = { it.id }) { entry ->
+                                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                        Text(File(entry.originalPath).name, fontWeight = FontWeight.SemiBold)
+                                        Text("${StorageScanner.formatSize(entry.sizeBytes)} • Original: ${entry.originalPath}", style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                            TextButton(onClick = {
+                                                scope.launch {
+                                                    val result = withContext(Dispatchers.IO) { restoreFromRecycleBin(context, entry) }
+                                                    refreshRecycleBinStats()
+                                                    result.onSuccess {
+                                                        StorageScanner.invalidateCache()
+                                                        refreshTrigger++
+                                                        showStatusAndToast("Restore", "Restored to ${it.absolutePath}")
+                                                    }.onFailure {
+                                                        showStatusAndToast("Restore", it.message ?: "Restore failed", Toast.LENGTH_LONG)
+                                                    }
+                                                }
+                                            }) { Text("Restore") }
+                                            TextButton(onClick = {
+                                                scope.launch {
+                                                    withContext(Dispatchers.IO) { deletePermanentlyFromRecycle(context, entry) }
+                                                    refreshRecycleBinStats()
+                                                    showStatusAndToast("Recycle Bin", "Deleted permanently")
+                                                }
+                                            }) { Text("Delete Forever", color = colorScheme.error) }
+                                        }
+                                    }
+                                    HorizontalDivider()
+                                }
+                            }
+                        }
+                    }
+                },
+                confirmButton = { TextButton(onClick = { refreshRecycleBinStats(); showRecycleBinDialog = false }) { Text("Close") } }
+            )
+        }
+
+        pendingDeleteFile?.let { fileToDelete ->
+            AlertDialog(
+                containerColor = dialogContainer,
+                onDismissRequest = { pendingDeleteFile = null },
+                title = { Text("Delete item?") },
+                text = { Text("Move \"${fileToDelete.name}\" to Recycle Bin or delete permanently?") },
+                confirmButton = {
+                    Button(onClick = {
+                        scope.launch {
+                            val result = withContext(Dispatchers.IO) { moveToRecycleBin(context, fileToDelete) }
+                            refreshRecycleBinStats()
+                            pendingDeleteFile = null
+                            StorageScanner.invalidateCache()
+                            refreshTrigger++
+                            result.fold(
+                                onSuccess = { showStatusAndToast("Recycle Bin", "Moved to Recycle Bin") },
+                                onFailure = { showStatusAndToast("Error", it.message ?: "Move failed", Toast.LENGTH_LONG) }
+                            )
+                        }
+                    }) { Text("Move to Bin") }
+                },
+                dismissButton = {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        TextButton(onClick = {
+                            scope.launch {
+                                val deleted = withContext(Dispatchers.IO) {
+                                    if (fileToDelete.isDirectory) fileToDelete.deleteRecursively() else fileToDelete.delete()
+                                }
+                                pendingDeleteFile = null
+                                StorageScanner.invalidateCache()
+                                refreshTrigger++
+                                showStatusAndToast("Delete", if (deleted) "Permanently deleted" else "Delete failed")
+                            }
+                        }) { Text("Delete Forever", color = colorScheme.error) }
+                        TextButton(onClick = { pendingDeleteFile = null }) { Text("Cancel") }
+                    }
+                }
+            )
         }
 
         detailsTarget?.let { info ->
@@ -1767,6 +1995,11 @@ fun VisualFileManagerApp() {
                     }
                     HorizontalDivider()
                     MenuActionRow("Open Manage Storage") { currentTab = 1; showMenuSheet = false }
+                    MenuActionRow("Recycle Bin (${recycleEntries.size}) • ${StorageScanner.formatSize(recycleBinBytes)}") {
+                        refreshRecycleBinStats()
+                        showRecycleBinDialog = true
+                        showMenuSheet = false
+                    }
                     MenuActionRow("New Folder in Active Pane") { currentTab = 0; showMenuSheet = false; showNewFolderDialog = true }
                     MenuActionRow("Batch Rename Files in Active Pane") { currentTab = 0; showMenuSheet = false; showBatchRenameDialog = true }
                     MenuActionRow("Refresh Storage View") {
